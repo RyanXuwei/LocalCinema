@@ -1,6 +1,6 @@
 # LocalCinema AI 交接
 
-更新日期：2026-11-24。適用程式版本：v2.8.0（分支 refactor/architecture-v2）。先讀根目錄 AGENTS.md、本檔與 version.py，再按工作閱讀 README、ARCHITECTURE、DATA_MODEL、SECURITY、DEVELOPMENT。文件是導航，實際程式與重新執行的驗證優先。
+更新日期：2026-12-02。適用程式版本：v2.9.0（分支 refactor/architecture-v2）。先讀根目錄 AGENTS.md、本檔與 version.py，再按工作閱讀 README、ARCHITECTURE、DATA_MODEL、SECURITY、DEVELOPMENT。文件是導航，實際程式與重新執行的驗證優先。
 
 ## 目前狀態
 
@@ -83,7 +83,9 @@
 - 後台每次啟動預設勾選「略過人工審核」，但服務尚未啟動時 paused，不自動處理。服務啟動後才恢復，停止後偏好保留但暫停。
 - 停止服務關閉 HTTP、中止 FFmpeg（包含影片長度探測）、清空待轉佇列，清理當次未完成暫存；已完成快取與來源影片保留。中斷影片下次從頭轉。
 - 保存／回收中的單筆先安全完成，再停止後續項目；掃描退出前仍顯示停止中。取消背景預轉勾選只停止後續排程，與停止整個服務不同。
-- 「開啟入口頁」含系統列選單，優先預設路由的區網 IPv4 並帶完整 access，無位址才 loopback。預設綁 0.0.0.0，啟動不自動開瀏覽器。
+- 「開啟入口頁」含系統列選單，優先預設路由的區網 IPv4 並帶完整 access，無位址才 loopback（v2.9.0 起 loopback 也帶 access，以便切換擁有者／訪客）。
+- v2.9.0 訪客入口：使用者要求訪客只能 view。後台區網卡片下方「訪客入口（唯讀）」可開啟／複製／重新產生，系統列「開啟訪客入口頁」。後端白名單見 SECURITY.md；前端 html.guest-mode CSS 隱藏編輯控件，post() 也先擋。新增會寫資料的 POST 路由時預設對訪客拒絕，不要加進 GUEST_ALLOWED_POSTS。
+- v2.9.0 播放手勢：使用者要求完全禁止長按出現「下載影片」。video 加 controlslist=nodownload、contextmenu preventDefault、-webkit-touch-callout:none；長按 450ms（未拖動）= 2 倍速，放開還原倍速與暫停狀態並抑制點擊暫停（主播放器與 Short 皆有）。音量／倍速選單 .controlPopup:before 擴大感應，開啟時 #playerOverlay.menu-active 讓 .seekRow pointer-events:none；滑鼠離開選單時移走焦點以關閉選單。預設綁 0.0.0.0，啟動不自動開瀏覽器。
 - QR 在本機生成；LAN 授權 Cookie 為 HttpOnly／SameSite=Lax，群組授權仍 SameSite=Strict。不要宣稱所有手機掃碼器或網路都已驗證。
 - Windows 主視窗預設 1160×850、轉檔視窗 1280×850，依工作區置中／縮小；主視窗可捲動。
 
