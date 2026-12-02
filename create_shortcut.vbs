@@ -6,7 +6,9 @@ Set shell = CreateObject("WScript.Shell")
 Set shortcut = shell.CreateShortcut(args(2))
 shortcut.TargetPath = args(0)
 shortcut.Arguments = Chr(34) & args(1) & Chr(34)
-shortcut.WorkingDirectory = CreateObject("Scripting.FileSystemObject").GetParentFolderName(args(1))
+' Relative launch: an empty "Start in" makes Windows start in the shortcut's own folder,
+' so the shortcut keeps working after the whole program folder is moved or copied.
+shortcut.WorkingDirectory = ""
 shortcut.IconLocation = args(3) & ",0"
 shortcut.Description = "LocalCinema - by BitingBox Studio"
 shortcut.Save
