@@ -5,7 +5,7 @@
 ## 目前狀態
 
 - 程式版本由 version.py 決定。v1.11.0 程式提交：676cbe8768f7c20374f12ea4569daf3d9b7d5af7，已同步 main，為 v1.11.1 修正前的程式基準；目前修正以現行 HEAD 為準。純文件提交不代表程式升版。
-- 根目錄為主要原始碼；outputs/LocalCinema 為使用副本，改版完成後同步所需程式、素材與文件，保留既有捷徑，不整個刪掉重建。outputs 不入 Git。
+- 2026-12-03 起實際執行的是 Ryan-House 的 E:\LocalCinema（git 工作副本，pull 即更新）；OneDrive 的 outputs/LocalCinema 使用副本已由使用者決定不保留、不再同步。
 - v2.0.0 作品群組在 refactor/architecture-v2 分支開發，尚未合併 main、尚未打包。v1.12.1 為 main 最新版並有 tag。
 - v1.12.1 尚未產生安裝檔。歷史曾封裝至 v1.6.0，但舊產物不保證仍存在；不可將舊 self-test 報告或 SHA256 當成最新版證據。發行前確認實際檔名、版本、雜湊及報告。
 - v1.11.1 修正：服務已停止時，保留背景預轉／自動保留勾選不再阻擋快取搬移與清理；實際忙碌仍拒絕並顯示具體原因。
@@ -16,7 +16,7 @@
 
 - 改版驗證後例行同步 RyanXuwei/LocalCinema；不必每次再問，但禁止 force push 或提交個人資料。
 - 只有使用者明確要求打包時才建立安裝檔。每次新版完成均提供可點擊的實際程式路徑，說明是否打包與是否同步。
-- 桌面與程式資料夾捷徑已補回，指向 outputs/LocalCinema/LocalCinema.pyw；不要覆蓋或提交本機捷徑。
+- 程式資料夾捷徑「映室 LocalCinema.lnk」曾誤指向 OneDrive outputs 副本，造成 pull 後仍執行舊版；請在 E:\LocalCinema 執行「建立啟動捷徑.pyw」重建。不要提交本機捷徑。
 - 不自行開啟正式後台做測試。任何 UI 測試必須使用隔離設定、SQLite、虛構片單／影片，完成後退出自建視窗及控制狀態。
 
 ## 隱私與不可破壞的不變量
