@@ -57,9 +57,22 @@ def lan_addresses():
     return sorted(addresses,key=lambda address:(address!=preferred,address))
 
 def entry_url(port,access_key):
+    # The key is always included so the link also switches a browser between owner and guest roles.
     addresses=lan_addresses()
-    if addresses: return f'http://{addresses[0]}:{port}/?access={access_key}'
-    return f'http://127.0.0.1:{port}/'
+    return f'http://{addresses[0] if addresses else "127.0.0.1"}:{port}/?access={access_key}'
+
+GUEST_DENIED='訪客模式僅供瀏覽，無法新增、修改或刪除資料。'
+# Guests may only call these POST routes; everything else that changes data is refused by the server.
+GUEST_ALLOWED_POSTS={'/api/groups/unlock','/api/groups/page','/api/groups/page-close','/api/groups/lock','/api/prepare','/api/recommend','/api/works/check'}
+# Viewing statistics from guests are accepted but never recorded, so the owner's history stays untouched.
+GUEST_IGNORED_POSTS={'/api/watch','/api/exposure','/api/works/visit'}
+
+def guest_post_policy(route,data):
+    """Return 'allow', 'ignore' or 'deny' for a guest POST request."""
+    if route in GUEST_IGNORED_POSTS:return 'ignore'
+    if route in GUEST_ALLOWED_POSTS:return 'allow'
+    if route=='/api/keyframes' and isinstance(data,dict) and data.get('action','list')=='list':return 'allow'
+    return 'deny'
 
 def default_playback_directory(app_dir,data_dir):
     legacy=Path(data_dir)/'playback'
@@ -181,7 +194,7 @@ def scan(roots, tags):
 class Library:
     def __init__(self, log, db_path=None, config=None, playback_dir=None):
         self.config = load_config() if config is None else config; self.source_groups=SourceGroups(self.config,DATA,BASE/'assets'/'group-icons',save_config); self.group_access=GroupAccess(self.source_groups); self.branding=SiteBranding(self.config,DATA,save_config); self.items=[]; self.media={}; self.pictures={}; self.log=log
-        self.lock=threading.RLock(); self.scanning=False; self.token=secrets.token_urlsafe(32); self.access_key=secrets.token_urlsafe(24); self.revision=0
+        self.lock=threading.RLock(); self.scanning=False; self.token=secrets.token_urlsafe(32); self.access_key=secrets.token_urlsafe(24); self.guest_key=secrets.token_urlsafe(24); self.revision=0
         self.db_path=db_path or DATA/'library.sqlite3'
         with self.db() as db:
             db.executescript('''
@@ -198,6 +211,11 @@ class Library:
             ''')
             db.execute('INSERT OR IGNORE INTO app_settings(key,value) VALUES (?,?)',('lan_access_key',self.access_key))
             self.access_key=db.execute('SELECT value FROM app_settings WHERE key=?',('lan_access_key',)).fetchone()[0]
+            db.execute('INSERT OR IGNORE INTO app_settings(key,value) VALUES (?,?)',('guest_access_key',self.guest_key))
+            self.guest_key=db.execute('SELECT value FROM app_settings WHERE key=?',('guest_access_key',)).fetchone()[0]
+            if self.guest_key==self.access_key:
+                self.guest_key=secrets.token_urlsafe(24)
+                db.execute('UPDATE app_settings SET value=? WHERE key=?',(self.guest_key,'guest_access_key'))
         self.conversion_store=ConversionStore(self.db_path)
         self.web_works=WebWorks(self.db,DATA,self.source_groups,on_change=self.refresh_web,log=log)
         self.refresh_web()
@@ -319,6 +337,22 @@ class Library:
                 target=self.playback_dir/(key+'.mp4')
                 if target.is_file() and target.stat().st_size: self.register_conversion(key,source,target)
             except OSError: pass
+    def access_role(self,key):
+        """Map an access key to 'owner', 'guest' or None (constant-time comparison)."""
+        if not key:return None
+        raw=str(key).encode('utf-8')
+        if secrets.compare_digest(raw,self.access_key.encode('utf-8')):return 'owner'
+        if secrets.compare_digest(raw,self.guest_key.encode('utf-8')):return 'guest'
+        return None
+    def regenerate_guest_key(self):
+        """Issue a new read-only guest key; browsers holding the old one lose access at once."""
+        key=secrets.token_urlsafe(24)
+        with self.lock:
+            with self.db() as db:
+                db.execute('INSERT INTO app_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',('guest_access_key',key))
+            self.guest_key=key
+        self.log('已重新產生訪客存取碼，舊的訪客連結已失效。')
+        return key
     def privacy_state(self):
         with self.lock: return {'enabled':bool(self.config.get('privacy_blur',False)), 'revision':int(self.config.get('privacy_revision',0)),'lockOnPageClose':bool(self.config.get('lock_on_page_close',False)),'hideBranding':bool(self.config.get('hide_branding',False)),**self.branding.state()}
     def set_lock_on_page_close(self,enabled):
@@ -348,12 +382,12 @@ class Library:
             self.config['privacy_revision']=int(self.config.get('privacy_revision',0))+1
             save_config(self.config)
         self.log('隱蔽已開啟：網頁影片與預覽套用毛玻璃。' if enabled else '隱蔽已關閉。')
-    def page_html(self,page_id=None):
+    def page_html(self,page_id=None,role='owner'):
         html=(BASE/'index.html').read_text('utf-8')
         state=self.privacy_state()
         if page_id:html=html.replace('<meta charset=', '<meta name="localcinema-page" content="'+page_id+'"><meta charset=',1)
         with self.lock: html=self.branding.apply(html,state['hideBranding'])
-        classes=' '.join(name for name,on in (('privacy-blur',state['enabled']),('hide-branding',state['hideBranding'])) if on)
+        classes=' '.join(name for name,on in (('privacy-blur',state['enabled']),('hide-branding',state['hideBranding']),('guest-mode',role=='guest')) if on)
         return html.replace('<html lang="zh-Hant">','<html lang="zh-Hant" class="'+classes+'" data-privacy-revision="'+str(state['revision'])+'">',1).encode('utf-8')
     def set_background(self,enabled):
         with self.lock:
@@ -580,24 +614,29 @@ def make_handler(lib):
                 return True
             except (ValueError,OSError): return False
         def authorized(self):
-            self.page_browser_cookie=None
+            self.page_browser_cookie=None;self.role='owner'
             if not self.trusted_request():
                 self.reply(403,{'error':'不允許此網站來源或主機名稱。'})
                 return False
-            if self.client_address[0] in ('127.0.0.1','::1'): return True
+            parsed=urlparse(self.path)
+            access=parse_qs(parsed.query).get('access',[''])[0]
+            if self.command in ('GET','HEAD') and parsed.path=='/' and access:
+                role=lib.access_role(access)
+                if role:
+                    # The entry link stores its key (owner or guest) in the cookie, switching roles explicitly.
+                    key=lib.access_key if role=='owner' else lib.guest_key
+                    self.send_response(303); self.send_header('Location','/')
+                    self.send_header('Set-Cookie',f'cinema_access={key}; Max-Age=31536000; HttpOnly; SameSite=Lax; Path=/')
+                    self.send_header('Cache-Control','no-store')
+                    self.send_header('Content-Length','0'); self.end_headers()
+                    return False
             cookie=SimpleCookie()
             try: cookie.load(self.headers.get('Cookie',''))
             except Exception: pass
             saved=cookie.get('cinema_access')
-            if saved and secrets.compare_digest(saved.value.encode('utf-8'),lib.access_key.encode('utf-8')): return True
-            parsed=urlparse(self.path)
-            access=parse_qs(parsed.query).get('access',[''])[0]
-            if self.command in ('GET','HEAD') and parsed.path=='/' and secrets.compare_digest(access.encode('utf-8'),lib.access_key.encode('utf-8')):
-                self.send_response(303); self.send_header('Location','/')
-                self.send_header('Set-Cookie',f'cinema_access={lib.access_key}; Max-Age=31536000; HttpOnly; SameSite=Lax; Path=/')
-                self.send_header('Cache-Control','no-store')
-                self.send_header('Content-Length','0'); self.end_headers()
-                return False
+            role=lib.access_role(saved.value if saved else '')
+            if role: self.role=role; return True
+            if self.client_address[0] in ('127.0.0.1','::1'): return True
             self.reply(403,{'error':'請使用後台顯示的完整區網存取連結。'})
             return False
         def reply(self,status,data,kind='application/json; charset=utf-8'):
@@ -619,6 +658,8 @@ def make_handler(lib):
                 elif action=='delete':
                     with lib.lock:lib.web_works.delete(item['id'],data.get('confirm'))
                 elif action=='check':
+                    # A guest's check is answered but not saved, so guests never write to the database.
+                    if self.role=='guest':return self.reply(200,lib.web_works.check_frame(item['id'],save=False))
                     result=lib.web_works.check_frame(item['id']);lib.refresh_web();return self.reply(200,result)
                 elif action=='snapshot' and data.get('now'):
                     if not lib.web_works.capture_now(item['id']):return self.reply(502,{'error':'無法擷取此網址的畫面，請確認網站可開啟。'})
@@ -648,8 +689,8 @@ def make_handler(lib):
                     if not lib.group_access.valid_page(browser):
                         browser=secrets.token_urlsafe(24);self.page_browser_cookie=browser;cookie+='; cinema_pages='+browser
                     lib.group_access.touch_page(cookie,page)
-                    return self.reply(200,lib.page_html(page),'text/html; charset=utf-8')
-                if route=='/api/privacy': return self.reply(200,lib.privacy_state())
+                    return self.reply(200,lib.page_html(page,self.role),'text/html; charset=utf-8')
+                if route=='/api/privacy': return self.reply(200,dict(lib.privacy_state(),role=self.role))
                 if route.startswith('/site-logo/'):
                     with lib.lock: file=lib.branding.logo_file(route.rsplit('/',1)[1])
                     if not file: return self.reply(404,{'error':'不存在'})
@@ -706,6 +747,10 @@ def make_handler(lib):
                 limit=16*1024*1024 if urlparse(self.path).path=='/api/works/snapshot-upload' else 65536
                 if not 0<length<=limit: return self.reply(400,{'error':'資料大小錯誤'})
                 data=json.loads(self.rfile.read(length)); route=urlparse(self.path).path
+                if self.role=='guest':
+                    policy=guest_post_policy(route,data)
+                    if policy=='deny':return self.reply(403,{'error':GUEST_DENIED})
+                    if policy=='ignore':return self.reply(200,{'ok':True})
                 if route=='/api/groups/unlock':
                     with lib.lock:session=lib.group_access.unlock(data.get('password'),self.headers.get('Cookie',''),self.client_address[0],data.get('page'))
                     self.send_response(200);self.send_header('Set-Cookie',f'cinema_groups={session}; HttpOnly; SameSite=Strict; Path=/');self.send_header('Cache-Control','no-store');self.send_header('Content-Length','2');self.end_headers();self.wfile.write(b'{}');return
@@ -1391,7 +1436,25 @@ def _run(instance):
             ttk.Label(details,text='手機與電腦請連接相同網路。\n此 QR Code 含入口存取碼，請勿公開分享。',style='Sub.TLabel',wraplength=480).pack(anchor='w',pady=(10,2))
             label.bind('<Button-1>',lambda event,url=url:webbrowser.open(url))
             label.bind('<Return>',lambda event,url=url:webbrowser.open(url))
+        show_guest()
         root.after_idle(fit_content)
+    def show_guest():
+        guest_url=entry_url(server.server_port,lib.guest_key)
+        row=ttk.LabelFrame(lan_frame,text='訪客入口（唯讀）',padding=12); row.pack(fill='x',pady=(8,4))
+        ttk.Label(row,text='以訪客連結進入者只能瀏覽與播放，無法加入最愛、標籤、旗標、作品或任何設定；伺服器會拒絕訪客的所有修改請求。',style='Sub.TLabel',wraplength=760,justify='left').pack(anchor='w')
+        link=ttk.Label(row,text=f'訪客：{guest_url}',cursor='hand2',foreground='#c7c9a6',font=('Segoe UI',10,'underline'),takefocus=True,wraplength=760)
+        link.pack(anchor='w',pady=(8,6))
+        link.bind('<Button-1>',lambda event:webbrowser.open(guest_url))
+        link.bind('<Return>',lambda event:webbrowser.open(guest_url))
+        actions=ttk.Frame(row);actions.pack(anchor='w')
+        def copy_guest():
+            root.clipboard_clear();root.clipboard_append(guest_url);events.put('已複製訪客入口連結。')
+        def regenerate_guest():
+            if not messagebox.askyesno('重新產生訪客存取碼','重新產生後，舊的訪客連結與已登入的訪客會立即失效，需改用新連結。\n確定要重新產生嗎？',parent=root):return
+            lib.regenerate_guest_key();show_lan()
+        ttk.Button(actions,text='開啟訪客入口頁',command=lambda:webbrowser.open(guest_url)).pack(side='left')
+        ttk.Button(actions,text='複製訪客連結',command=copy_guest).pack(side='left',padx=6)
+        ttk.Button(actions,text='重新產生訪客存取碼',command=regenerate_guest).pack(side='left')
     def start():
         nonlocal server
         if getattr(root,'service_busy',False):return
@@ -1414,6 +1477,11 @@ def _run(instance):
         if server is None: start()
         if server is None: return
         webbrowser.open(entry_url(server.server_port,lib.access_key))
+    def open_guest_page():
+        if getattr(root,'service_busy',False):return
+        if server is None: start()
+        if server is None: return
+        webbrowser.open(entry_url(server.server_port,lib.guest_key))
     def stop():
         nonlocal server
         if getattr(root,'service_busy',False):return
@@ -1481,13 +1549,14 @@ def _run(instance):
             if event=='__show': show(); continue
             if event=='__quit': quit_app(); return
             if event=='__open': open_page(); continue
+            if event=='__open_guest': open_guest_page(); continue
             log.configure(state='normal'); log.insert('end',time.strftime('%H:%M:%S')+' '+event+'\n'); log.see('end'); log.configure(state='disabled')
         root.after(200,pump)
     try:
         import pystray
         from PIL import Image, ImageDraw
         icon=Image.open(BASE/'assets'/'localcinema.ico').convert('RGBA'); icon.thumbnail((64,64))
-        tray=pystray.Icon('LocalCinema',icon,'LocalCinema · by BitingBox Studio',pystray.Menu(pystray.MenuItem('顯示後台',lambda:events.put('__show'),default=True),pystray.MenuItem('開啟入口頁',lambda:events.put('__open')),pystray.MenuItem('結束',lambda:events.put('__quit'))))
+        tray=pystray.Icon('LocalCinema',icon,'LocalCinema · by BitingBox Studio',pystray.Menu(pystray.MenuItem('顯示後台',lambda:events.put('__show'),default=True),pystray.MenuItem('開啟入口頁',lambda:events.put('__open')),pystray.MenuItem('開啟訪客入口頁',lambda:events.put('__open_guest')),pystray.MenuItem('結束',lambda:events.put('__quit'))))
         threading.Thread(target=tray.run,daemon=True).start()
     except ImportError: events.put('系統列套件尚未安裝，請執行安裝套件.cmd')
     root.protocol('WM_DELETE_WINDOW',hide); refresh(); pump(); root.after_idle(fit_content); root.mainloop()

@@ -222,9 +222,10 @@ class WebWorks:
             return (result+('',))[:3] if len(result)<3 else result[:3]
         except Exception as error:
             self.log(f'作品網址無法讀取標頭：{error}');return 'unknown','無法讀取網站回應：'+str(error)[:120],''
-    def check_frame(self,work_id):
+    def check_frame(self,work_id,save=True):
         """Re-read the framing headers right now, e.g. just before the viewer embeds the site."""
         row=self.get(work_id);policy,_,reason=self.read_frame(row['url'])
+        if not save:return {'frame':policy,'reason':reason}
         with self.db() as connection:
             connection.execute('UPDATE web_works SET frame=?,frame_reason=?,frame_checked=? WHERE id=? AND url=?',(policy,reason,time.time(),work_id,row['url']))
         return {'frame':policy,'reason':reason}

@@ -4,7 +4,9 @@ LocalCinema 是可信任本機／區網的私人影音工具，並非面向公�
 
 ## LAN admission
 
-後台產生帶 access 參數的 LAN 入口連結，首次成功後轉成 HttpOnly／SameSite=Lax Cookie（支援掃碼後頂層導覽）；loopback 仍可直接進入。Host／Origin 檢查、前端請求 token 與防嵌入標頭提供額外限制。CORS 或 UI 隱藏本身不等於授權。
+後台產生帶 access 參數的 LAN 入口連結，首次成功後轉成 HttpOnly／SameSite=Lax Cookie（支援掃碼後頂層導覽）；沒有有效 Cookie 的 loopback 仍以擁有者身分進入。
+
+v2.9.0 起另有訪客存取碼（app_settings.guest_access_key，與 lan_access_key 不同，可在後台重新產生）。訪客 Cookie 也存在 cinema_access，Handler.role='guest'。do_POST 依 guest_post_policy 白名單：群組解鎖／分頁心跳／上鎖、prepare、recommend、works/check（只回結果不寫庫）、keyframes action=list 允許；watch／exposure／works/visit 回 200 但不寫入；其他全部 403。前端以 html.guest-mode 隱藏編輯控件只是體驗，授權以後端為準。loopback 帶訪客 Cookie 時同樣是訪客。媒體仍以串流提供，無法阻止技術上擷取已傳送的影片內容；UI 只移除下載入口。Host／Origin 檢查、前端請求 token 與防嵌入標頭提供額外限制。CORS 或 UI 隱藏本身不等於授權。
 
 不要把入口連結、cookie、設定或資料庫提交 Git／貼到公開問題；也不要自行開放路由器連接埠。HTTP 不加密傳輸，請用可信任網路；密碼 hash 不會令 HTTP 密碼傳輸變成加密。
 

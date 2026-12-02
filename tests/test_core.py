@@ -23,7 +23,7 @@ class CoreTests(unittest.TestCase):
         with patch('cinema.lan_addresses',return_value=['192.0.2.20','198.51.100.10']):
             self.assertEqual(entry_url(9123,'synthetic-key'),'http://192.0.2.20:9123/?access=synthetic-key')
         with patch('cinema.lan_addresses',return_value=[]):
-            self.assertEqual(entry_url(9123,'synthetic-key'),'http://127.0.0.1:9123/')
+            self.assertEqual(entry_url(9123,'synthetic-key'),'http://127.0.0.1:9123/?access=synthetic-key')
         answers=[(2,1,6,'',(address,0)) for address in ['198.51.100.10','192.0.2.20','127.0.0.1','169.254.1.2']]
         route=MagicMock();route.__enter__.return_value.getsockname.return_value=('192.0.2.20',12345)
         with patch('cinema.socket.getaddrinfo',return_value=answers),patch('cinema.socket.socket',return_value=route):
@@ -280,6 +280,75 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(body,(Path(__file__).resolve().parents[1]/'assets/bitingbox-studio-plaque.svg').read_bytes())
             self.assertEqual(request('/api/library')[0],403)
             self.assertEqual(request('/?access='+lib.access_key,origin='http://untrusted.invalid')[0],403)
+        finally:server.shutdown();server.server_close();lib.shutdown()
+    def test_guest_entry_is_read_only(self):
+        import threading,http.client
+        from cinema import make_handler,ThreadingHTTPServer,guest_post_policy
+        lib=Library(lambda text:None,db_path=self.root/'guest.db',config=self.groups().config)
+        media=self.root/'fixture.mp4';media.write_bytes(b'test media')
+        lib.items=[{'id':'item','title':'Public fixture','groups':['default'],'tags':[],'updated':0,'picture':None,'episodes':[{'id':'episode','name':'One','path':str(media)}]}]
+        lib.media={'episode':media}
+        self.assertNotEqual(lib.guest_key,lib.access_key)
+        class RemoteHandler(make_handler(lib)):
+            def setup(self):
+                super().setup()
+                self.client_address=('192.0.2.30',self.client_address[1])
+        server=ThreadingHTTPServer(('127.0.0.1',0),RemoteHandler)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        def request(method,path,data=None,cookie=''):
+            connection=http.client.HTTPConnection('127.0.0.1',server.server_port)
+            connection.request(method,path,json.dumps(data) if data is not None else None,{'X-Cinema-Token':lib.token,'Cookie':cookie})
+            response=connection.getresponse();result=(response.status,dict(response.getheaders()),response.read());connection.close();return result
+        def login(key):
+            status,headers,_=request('GET','/?access='+key);self.assertEqual(status,303)
+            return headers['Set-Cookie'].split(';')[0]
+        try:
+            guest=login(lib.guest_key)
+            status,_,body=request('GET','/',cookie=guest);self.assertEqual(status,200);self.assertIn(b'guest-mode',body.split(b'>',2)[1])
+            self.assertEqual(json.loads(request('GET','/api/privacy',cookie=guest)[2])['role'],'guest')
+            self.assertEqual(len(json.loads(request('GET','/api/library',cookie=guest)[2])['items']),1)
+            self.assertEqual(request('GET','/media/episode',cookie=guest)[0],200)
+            self.assertEqual(request('POST','/api/prepare',{'episode':'episode'},guest)[0],200)
+            self.assertEqual(request('POST','/api/keyframes',{'id':'item','episode':'episode','action':'list'},guest)[0],200)
+            for path,data in [('/api/favorite',{'id':'item','favorite':True}),('/api/tags',{'id':'item','tags':['x'],'group':'default'}),
+                              ('/api/category',{'name':'x','group':'default'}),('/api/category',{'name':'x','group':'default','action':'delete'}),
+                              ('/api/keyframes',{'id':'item','episode':'episode','action':'add','position':1}),('/api/scan',{}),
+                              ('/api/works/add',{'group':'default','url':'https://example.invalid/'}),('/api/works/update',{'id':'x'}),
+                              ('/api/works/delete',{'id':'x'}),('/api/works/snapshot-upload',{'id':'x'}),('/api/unknown-write',{})]:
+                status,_,body=request('POST',path,data,guest)
+                self.assertEqual(status,403,path);self.assertIn('訪客',json.loads(body)['error'])
+            self.assertEqual(request('POST','/api/watch',{'id':'item','episode':'episode','session':'s1','position':5},guest)[0],200)
+            with lib.db() as db:
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM favorites').fetchone()[0],0)
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM watches').fetchone()[0],0)
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM keyframes').fetchone()[0],0)
+            self.assertEqual(guest_post_policy('/api/keyframes',['not','a','dict']),'deny')
+            owner=login(lib.access_key)
+            self.assertNotIn(b'guest-mode',request('GET','/',cookie=owner)[2].split(b'>',2)[1])
+            self.assertEqual(request('POST','/api/favorite',{'id':'item','favorite':True},owner)[0],200)
+            old=lib.guest_key;lib.regenerate_guest_key();self.assertNotEqual(old,lib.guest_key)
+            self.assertEqual(request('GET','/api/library',cookie=guest)[0],403)
+            self.assertEqual(request('GET','/?access='+old)[0],403)
+            self.assertEqual(request('GET','/api/library',cookie=login(lib.guest_key))[0],200)
+            self.assertEqual(request('GET','/api/library',cookie=owner)[0],200)
+        finally:server.shutdown();server.server_close();lib.shutdown()
+        restarted=Library(lambda text:None,db_path=self.root/'guest.db',config=self.groups().config)
+        try:self.assertEqual(restarted.guest_key,lib.guest_key)
+        finally:restarted.shutdown()
+    def test_loopback_guest_cookie_stays_read_only(self):
+        import threading,http.client
+        from cinema import make_handler,ThreadingHTTPServer
+        lib=Library(lambda text:None,db_path=self.root/'loop.db',config=self.groups().config)
+        server=ThreadingHTTPServer(('127.0.0.1',0),make_handler(lib));threading.Thread(target=server.serve_forever,daemon=True).start()
+        def request(method,path,data=None,cookie=''):
+            connection=http.client.HTTPConnection('127.0.0.1',server.server_port)
+            connection.request(method,path,json.dumps(data) if data is not None else None,{'X-Cinema-Token':lib.token,'Cookie':cookie})
+            response=connection.getresponse();result=(response.status,dict(response.getheaders()),response.read());connection.close();return result
+        try:
+            status,headers,_=request('GET','/?access='+lib.guest_key);self.assertEqual(status,303)
+            guest=headers['Set-Cookie'].split(';')[0]
+            self.assertEqual(request('POST','/api/scan',{},guest)[0],403)
+            self.assertEqual(request('POST','/api/category',{'name':'x','group':'default'})[0],200)
         finally:server.shutdown();server.server_close();lib.shutdown()
     def test_auto_promote_opt_in_existing_and_new(self):
         from conversion_store import AutoPromoter
