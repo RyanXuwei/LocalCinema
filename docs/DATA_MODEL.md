@@ -49,6 +49,10 @@
 
 備份放在資料庫同層的 backups 資料夾（正式環境為 DATA/backups）。檔名 `library-<UTC yyyymmddThhmmssffffffZ>-<automatic|manual|pre-restore>.sqlite3`，同名 `.config.json` 為當時 config。建立時先寫 .partial，SQLite backup API 複製並 integrity_check 通過後才改名。設定鍵 backup_enabled（預設 false）、backup_interval_hours（1／6／24／168）、backup_retention_days（預設 7）。還原以 backup API 寫回現有資料庫，config 原地取代但保留目前的備份設定；完成後撤銷隱藏頻道授權並重新掃描。
 
+## 自動復原狀態（v2.10.0）
+
+DATA/supervisor/state.json（supervisor 寫入：狀態、子程序 PID、本次 restarts／hangRestarts、最近 20 筆 incidents：time、code、reason、detail、uptime、delay）、heartbeat.json（子程序 PID、時間、running／exiting）、session.json（service_running、window_visible，供 --recovered 恢復）。DATA/logs/crash.log、crash.1.log、fault.log 為文字日誌。皆可刪除，不含密碼或存取碼；開機啟動設定不存 config，而是 HKCU Run 的 LocalCinema 值。
+
 ## 遷移與更新規則
 
 現有表使用 CREATE TABLE IF NOT EXISTS，相容升級不可 DROP 或重設使用者資料。新欄位要有舊設定回退，任何格式變更先測隔離樣本。更新／解除安裝不碰 DATA。SQLite 備份請完整退出程式後進行，避免只複製主檔卻忽略 WAL。
