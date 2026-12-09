@@ -55,7 +55,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\pythonw.exe LocalCinema.pyw
 ```
 
-也可使用 `安裝套件.cmd` 安裝依賴，但請確認它使用的是你要執行程式的 Python 環境。`建立啟動捷徑.pyw` 可為原始碼版建立捷徑。
+也可使用 `安裝套件.cmd` 安裝依賴，但請確認它使用的是你要執行程式的 Python 環境。需要捷徑時，可在 `LocalCinema.pyw` 按右鍵建立捷徑；也可在後台勾選「跟隨 Windows 啟動」。
 
 ### 首次使用
 
