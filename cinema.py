@@ -13,6 +13,8 @@ from group_access import GroupAccess,visible_payload,may_read
 from web_works import WebWorks,WEB_KIND,group_kind
 from db_backup import DatabaseBackups,INTERVALS as BACKUP_INTERVALS
 from site_branding import SiteBranding,build_branding_page
+from supervisor import ChildRuntime
+from autostart import StartupEntry,launch_command
 from http.cookies import SimpleCookie
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
@@ -1154,7 +1156,8 @@ def open_conversion_records(root,lib,log,service_running=lambda:False):
     window.protocol('WM_DELETE_WINDOW',close); refresh(); pump_results()
 
 
-def _run(instance):
+def _run(instance,runtime=None):
+    runtime=runtime or ChildRuntime([])
     if os.name=='nt':
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('LocalCinema.Desktop')
@@ -1163,6 +1166,7 @@ def _run(instance):
     try: root.iconbitmap(default=str(BASE/'assets'/'localcinema.ico'))
     except tk.TclError: pass
     root.configure(bg='#171817'); root.option_add('*Font',('Microsoft JhengHei UI',10))
+    root.report_callback_exception=runtime.report_callback
     style=ttk.Style(root); style.theme_use('clam')
     style.configure('.',background='#171817',foreground='#e5e1d7',fieldbackground='#212321',bordercolor='#41423d',lightcolor='#41423d',darkcolor='#171817')
     style.configure('TButton',background='#2b2d28',padding=(10,8),borderwidth=1)
@@ -1384,6 +1388,26 @@ def _run(instance):
         root.after(2000,watch_works)
     root.after(2000,watch_works)
     content=service_page
+    resilience=ttk.LabelFrame(content,text='開機啟動與自動復原',padding=10); resilience.pack(fill='x',padx=20,pady=(12,4))
+    startup=StartupEntry(launch_command(BASE/'LocalCinema.pyw'))
+    startup_var=tk.BooleanVar(value=startup.state()['enabled'])
+    startup_note=tk.StringVar(value=startup.describe())
+    def toggle_startup():
+        try:
+            if startup_var.get():startup.enable();events.put('已設定跟隨 Windows 啟動：登入後自動在系統列載入並啟動服務。')
+            else:startup.disable();events.put('已取消跟隨 Windows 啟動。')
+        except (ImportError,OSError) as error:messagebox.showerror('無法變更開機啟動',str(error),parent=root)
+        startup_var.set(startup.state()['enabled']);startup_note.set(startup.describe())
+    ttk.Checkbutton(resilience,text='跟隨 Windows 啟動（登入後自動在系統列載入並啟動服務，不開瀏覽器）',variable=startup_var,command=toggle_startup).pack(anchor='w')
+    ttk.Label(resilience,textvariable=startup_note,style='Sub.TLabel',wraplength=800).pack(anchor='w',pady=(2,6))
+    supervisor_text=tk.StringVar(value=runtime.status_text())
+    ttk.Label(resilience,textvariable=supervisor_text,wraplength=800,justify='left').pack(anchor='w')
+    ttk.Label(resilience,text='主程式異常結束或無回應時，監督程序會自動重新啟動並恢復服務狀態（重試間隔逐次拉長，避免快速重啟迴圈）；觀看記錄與設定已即時保存，不會遺失。手動「結束程式」不會被重新啟動。',style='Sub.TLabel',wraplength=800,justify='left').pack(anchor='w',pady=(4,6))
+    def open_crash_log():
+        path=runtime.log_path()
+        if path.is_file() and path.stat().st_size:os.startfile(str(path))
+        else:messagebox.showinfo('異常日誌','目前沒有異常紀錄。',parent=root)
+    ttk.Button(resilience,text='開啟異常日誌',command=open_crash_log).pack(anchor='w')
     privacy_row=ttk.Frame(content); privacy_row.pack(fill='x',padx=20,pady=(8,2))
     privacy_var=tk.BooleanVar(value=bool(lib.config.get('privacy_blur',False)))
     ttk.Checkbutton(privacy_row,text='隱蔽（所有影片、封面與預覽加上毛玻璃）',variable=privacy_var,command=lambda:lib.set_privacy(privacy_var.get())).pack(side='left')
@@ -1467,7 +1491,7 @@ def _run(instance):
                 events.put('預設連接埠 8765 無法使用，已改用其他可用連接埠；請以畫面顯示連結為準。')
             server.daemon_threads=True
             threading.Thread(target=server.serve_forever,daemon=True).start()
-        lib.resume_processing(wake=False);service_button.configure(text='■ 停止服務')
+        lib.resume_processing(wake=False);service_button.configure(text='■ 停止服務');runtime.remember(service_running=True)
         url=entry_url(server.server_port,lib.access_key); status.set('運行中：'+url)
         status_link.configure(cursor='hand2',foreground='#c7c9a6',font=('Segoe UI',10,'underline'))
         show_lan()
@@ -1503,22 +1527,23 @@ def _run(instance):
             if error:
                 service_button.configure(text='■ 停止服務',state='normal')
                 messagebox.showerror('停止未完成',error,parent=root);return
-            server=None;service_button.configure(text='▶ 啟動服務',state='normal')
+            server=None;service_button.configure(text='▶ 啟動服務',state='normal');runtime.remember(service_running=False)
             status.set('已停止服務與背景轉檔；已完成快取保留')
             status_link.configure(cursor='',foreground='#e5e1d7',font=('Segoe UI',10));show_lan()
         root.after(100,finish)
     def toggle_service():
         if server is None:start()
         else:stop()
-    def show(): root.deiconify(); root.state('normal'); root.lift(); root.focus_force()
+    def show(): root.deiconify(); root.state('normal'); root.lift(); root.focus_force(); runtime.remember(window_visible=True)
     def hide():
         if tray:
             messagebox.showinfo('已縮至系統列','程式仍在背景運行，影片服務不會停止。\n\n可從右下角系統列圖示（可能收在隱藏圖示中）開啟後台；\n要完全關閉，請選擇系統列選單中的「結束」，或後台的「結束程式」。',parent=root)
-            root.withdraw()
+            root.withdraw(); runtime.remember(window_visible=False)
         else: messagebox.showinfo('系統列尚未啟用','請先安裝 pystray 與 Pillow，或使用最小化按鈕。'); root.iconify()
     def quit_app():
         if getattr(root,'service_busy',False) or getattr(root,'conversion_busy',False) or lib.auto_promoter.busy or getattr(root,'cache_move_busy',False):
             messagebox.showinfo('仍在處理','請等待服務停止、保存／回收或搬移作業完成，再結束程式。'); return
+        runtime.beat('exiting',force=True)
         lib.shutdown()
         if tray: tray.stop()
         if server: server.shutdown(); server.server_close()
@@ -1539,6 +1564,7 @@ def _run(instance):
     ttk.Label(studio_row,text=f'Created by Ryan Hsu. 2026 © Copyright  ·  v{APP_VERSION}',style='Sub.TLabel').pack(side='left',padx=16)
 
     def pump():
+        if runtime.beat():supervisor_text.set(runtime.status_text())
         render_conversion_progress(lib,active_bar,active_text)
         info=lib.conversion_status()
         conversion_text.set(('背景預轉［開啟］' if info['enabled'] else '背景預轉［暫停］')+f"：已檢查 {info['checked']}/{info['total']} · 就緒 {info['ready']} · 排隊 {info['queued']} · 轉換中 {info['converting']} · 本次完成 {info['completed']} · 失敗 {max(info['failed'],info['errors'])}")
@@ -1559,12 +1585,26 @@ def _run(instance):
         tray=pystray.Icon('LocalCinema',icon,'LocalCinema · by BitingBox Studio',pystray.Menu(pystray.MenuItem('顯示後台',lambda:events.put('__show'),default=True),pystray.MenuItem('開啟入口頁',lambda:events.put('__open')),pystray.MenuItem('開啟訪客入口頁',lambda:events.put('__open_guest')),pystray.MenuItem('結束',lambda:events.put('__quit'))))
         threading.Thread(target=tray.run,daemon=True).start()
     except ImportError: events.put('系統列套件尚未安裝，請執行安裝套件.cmd')
-    root.protocol('WM_DELETE_WINDOW',hide); refresh(); pump(); root.after_idle(fit_content); root.mainloop()
+    root.protocol('WM_DELETE_WINDOW',hide); refresh()
+    if runtime.autostart:
+        start()
+        if tray: root.withdraw()
+        runtime.remember(window_visible=not tray)
+        events.put('已隨 Windows 登入自動載入並啟動服務。')
+    elif runtime.recovered:
+        session=runtime.restore()
+        if session.get('service_running'): start()
+        hidden=bool(tray) and not session.get('window_visible',True)
+        if hidden: root.withdraw()
+        runtime.remember(window_visible=not hidden)
+        events.put('主程式異常結束後已由監督程序自動重新啟動'+('並恢復服務。' if session.get('service_running') else '。'))
+    runtime.beat(force=True); pump(); root.after_idle(fit_content); root.mainloop()
 
 def main():
+    runtime=ChildRuntime(sys.argv[1:]);runtime.install_crash_hooks()
     instance=SingleInstance()
     try:
-        if instance.primary: _run(instance)
+        if instance.primary: _run(instance,runtime)
     finally: instance.close()
 
 if __name__=='__main__': main()

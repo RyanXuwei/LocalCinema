@@ -33,4 +33,7 @@ Source: "{#RepoRoot}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversio
 [Icons]
 Name: "{userprograms}\LocalCinema"; Filename: "{app}\LocalCinema.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\LocalCinema"; Filename: "{app}\LocalCinema.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+[Registry]
+; Created only by the in-app "start with Windows" option; removed on uninstall so no dead startup entry remains.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "LocalCinema"; Flags: uninsdeletevalue dontcreatekey
 ; No user-data deletion directives. Never add DATA to [UninstallDelete].
