@@ -549,6 +549,10 @@ function decorateWebCard(item, visual, meta) {
     const remove = document.createElement('button');
     remove.className = 'webCardAction webCardDelete'; remove.innerHTML = webIcon('trash'); remove.title = '刪除作品'; remove.setAttribute('aria-label', '刪除作品 ' + item.title);
     remove.onclick = () => deleteWebWork(item);
+    // Works set to always open in a tab never show the viewer, so the card needs its own edit entry.
+    const edit = document.createElement('button');
+    edit.className = 'webCardAction webCardEdit'; edit.innerHTML = webIcon('edit'); edit.title = '編輯作品'; edit.setAttribute('aria-label', '編輯作品 ' + item.title);
+    edit.onclick = () => saveWebWork(item);
     meta.prepend(host);
     const notes = (item.notes || '').trim();
     if (notes) {
@@ -557,7 +561,7 @@ function decorateWebCard(item, visual, meta) {
         note.innerHTML = webIcon('note'); note.append(document.createTextNode(notes.split('\n')[0]));
         host.after(note);
     }
-    meta.append(tab, remove);
+    meta.append(tab, edit, remove);
 }
 
 function webBadgeText(item) { return item.openInTab || item.frame === 'blocked' ? '分頁瀏覽' : '網頁' }
