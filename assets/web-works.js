@@ -120,7 +120,7 @@ function buildWebViewer() {
 <label>標題（選填，留白使用網頁標題）<input id="webEditTitle" maxlength="120" autocomplete="off"></label>
 <label>備註（選填，可多行）<textarea id="webEditNotes" rows="5" maxlength="5000" placeholder="例如：作品說明、帳號提示、待修事項…"></textarea></label>
 <label class="webEditCheck"><input type="checkbox" id="webEditOpenInTab"> 一律以分頁開啟（不在映室內嵌入，適合需登入或會跳脫外框的網站）</label>
-<p class="muted">新增後會在背景開啟網站 10 秒並擷取快照。</p><p id="webEditError" role="alert"></p>
+<p class="muted">新增後會在背景開啟網站 10 秒並擷取快照。編輯時可直接貼上（Ctrl+V）截圖取代預覽圖。</p><p id="webEditError" role="alert"></p>
 <div class="dialogActions"><button type="button" id="webEditCancel">取消</button><button class="primary" id="webEditSave">儲存</button></div></form>`;
     document.body.append(form);
     const confirmBox = document.createElement('dialog');
@@ -341,13 +341,15 @@ function restartWebRotation() {
     }, seconds * 1000);
 }
 
+let webEditing = null;
 async function saveWebWork(existing) {
     buildWebViewer();
     const dialog = $('webEditDialog');
+    webEditing = existing || null;
     $('webEditHeading').textContent = existing ? '編輯作品' : '新增作品網址';
     $('webEditUrl').value = existing?.url || ''; $('webEditTitle').value = existing?.title || ''; $('webEditNotes').value = existing?.notes || ''; $('webEditOpenInTab').checked = !!existing?.openInTab; $('webEditError').textContent = '';
     return new Promise(resolve => {
-        const done = value => { $('webEditForm').onsubmit = $('webEditCancel').onclick = null; if (dialog.open) dialog.close(); resolve(value) };
+        const done = value => { webEditing = null; $('webEditForm').onsubmit = $('webEditCancel').onclick = null; if (dialog.open) dialog.close(); resolve(value) };
         $('webEditCancel').onclick = () => done(false);
         $('webEditForm').onsubmit = async event => {
             event.preventDefault();
@@ -441,6 +443,40 @@ async function retakeWebSnapshot() {
     finally { button.disabled = false }
 }
 
+// A screenshot the owner dropped or pasted replaces the preview; the server re-encodes and size-checks it.
+const WEB_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'], WEB_IMAGE_LIMIT = 12 * 1024 * 1024;
+function webImageFile(transfer) {
+    return [...(transfer?.items || [])].filter(entry => entry.kind === 'file').map(entry => entry.getAsFile()).find(file => file && WEB_IMAGE_TYPES.includes(file.type))
+        || [...(transfer?.files || [])].find(file => WEB_IMAGE_TYPES.includes(file.type));
+}
+function webTransferHasFiles(event) { return [...(event.dataTransfer?.types || [])].includes('Files') }
+async function replaceWebSnapshot(item, file) {
+    if (typeof guestMode !== 'undefined' && guestMode) { toast('訪客模式僅供瀏覽，無法修改'); return }
+    if (!item || !file) { toast('請使用 PNG、JPG 或 WebP 圖片'); return }
+    if (file.size > WEB_IMAGE_LIMIT) { toast('圖片超過 12 MB'); return }
+    try {
+        const image = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(Error('無法讀取圖片')); reader.readAsDataURL(file) });
+        const response = await fetch('/api/works/snapshot-upload', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cinema-Token': token }, body: JSON.stringify({ id: item.id, image }) });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw Error(data.error || '預覽圖更新失敗');
+        toast('已用你的截圖取代預覽圖');
+        await refreshWebNow();
+    } catch (error) { toast(error.message || '預覽圖更新失敗') }
+}
+function installWebImageDrop(target, itemOf) {
+    if (typeof guestMode !== 'undefined' && guestMode) return;
+    let depth = 0;
+    const clear = () => { depth = 0; target.classList.remove('webDropTarget') };
+    target.addEventListener('dragenter', event => { if (!webTransferHasFiles(event) || !itemOf()) return; event.preventDefault(); depth++; target.classList.add('webDropTarget') });
+    target.addEventListener('dragover', event => { if (!webTransferHasFiles(event) || !itemOf()) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy' });
+    target.addEventListener('dragleave', () => { if (--depth <= 0) clear() });
+    target.addEventListener('drop', event => {
+        if (!webTransferHasFiles(event) || !itemOf()) return;
+        event.preventDefault(); event.stopPropagation(); clear();
+        replaceWebSnapshot(itemOf(), webImageFile(event.dataTransfer));
+    });
+}
+
 function installWebControls() {
     buildWebViewer();
     const icons = [['webReload', 'reload'], ['webPrevious', 'previous'], ['webNext', 'next'], ['webRandom', 'shuffle'], ['webFavorite', 'heart'], ['webBrightness', 'brightness'], ['webTags', 'tag'], ['webSnapshotRetake', 'camera'], ['webCopy', 'copy'], ['webEdit', 'edit'], ['webDelete', 'trash'], ['webOpenTab', 'external'], ['webHelpToggle', 'help'], ['webNotesToggle', 'note'], ['webFullscreen', 'expand'], ['webClose', 'close']];
@@ -504,6 +540,18 @@ function installWebControls() {
         if (actions[key]) { event.preventDefault(); actions[key]() }
     });
     $('webEditDialog').addEventListener('cancel', () => $('webEditCancel').click());
+    installWebImageDrop($('webStage'), () => webView.item);
+    installWebImageDrop($('webEditDialog'), () => webEditing);
+    // The live iframe would swallow drag events, so it ignores the pointer while files are dragged in.
+    document.addEventListener('dragenter', event => { if (webTransferHasFiles(event)) document.body.classList.add('webFileDrag') });
+    for (const type of ['drop', 'dragend']) document.addEventListener(type, () => document.body.classList.remove('webFileDrag'));
+    document.addEventListener('dragleave', event => { if (!event.relatedTarget) document.body.classList.remove('webFileDrag') });
+    document.addEventListener('paste', event => {
+        const item = $('webEditDialog').open ? webEditing : $('webModal').open && !$('webConfirm').open && !$('tagDialog')?.open ? webView.item : null;
+        const file = item && webImageFile(event.clipboardData);
+        if (!file) return;
+        event.preventDefault(); replaceWebSnapshot(item, file);
+    });
     updateFull();
 }
 
@@ -553,6 +601,8 @@ function decorateWebCard(item, visual, meta) {
     const edit = document.createElement('button');
     edit.className = 'webCardAction webCardEdit'; edit.innerHTML = webIcon('edit'); edit.title = '編輯作品'; edit.setAttribute('aria-label', '編輯作品 ' + item.title);
     edit.onclick = () => saveWebWork(item);
+    installWebImageDrop(visual, () => item);
+    visual.title = (typeof guestMode !== 'undefined' && guestMode) ? '' : '可拖入截圖取代預覽圖';
     meta.prepend(host);
     const notes = (item.notes || '').trim();
     if (notes) {

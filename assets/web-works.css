@@ -84,3 +84,5 @@ body.boss-mode #webModal{display:none}
 .webEditCheck{display:flex!important;gap:8px;align-items:flex-start;font-size:13px}
 .webEditCheck input{display:inline-block!important;width:auto!important;margin:3px 0 0!important}
 #webBlockedMark[hidden]{display:none}
+.webDropTarget{outline:2px dashed #b7c4a8;outline-offset:-6px}.card .visual.webDropTarget::after{content:'放開以取代預覽圖';position:absolute;inset:0;display:grid;place-items:center;background:#0b120ecc;color:#e6efd9;font-size:14px;z-index:5}
+body.webFileDrag #webFrame{pointer-events:none}
