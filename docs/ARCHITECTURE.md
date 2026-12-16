@@ -4,7 +4,9 @@
 
 | 檔案 | 責任 |
 |---|---|
-| LocalCinema.pyw | 啟動、元件缺失修復引導、隔離 self-test |
+| LocalCinema.pyw | 入口：預設交給 supervisor；--child／--no-supervisor 才載入主程式；元件缺失修復引導（結束代碼 3）、隔離 self-test |
+| supervisor.py | 監督程序（無 UI、只用標準函式庫）：啟動 --child、異常／無回應重新啟動與退避、crash.log、state.json；ChildRuntime 提供心跳、session 記憶與錯誤掛鉤 |
+| autostart.py | 「跟隨 Windows 啟動」：HKCU Run 值 LocalCinema 的讀寫與指令組成 |
 | cinema.py | Tk 後台、系統列、單一執行、掃描、SQLite、HTTP API、串流、轉檔與操作視窗 |
 | source_groups.py | 群組 CRUD／排序／目錄歸屬、分類與群組影片標籤、代表圖、管理視窗 |
 | group_access.py | 密碼雜湊、瀏覽器解鎖 session、群組可見範圍與媒體讀取判斷 |
@@ -34,6 +36,14 @@ Tk 主執行緒維護後台與視窗狀態；HTTP 使用 ThreadingHTTPServer；�
 前端每 5 秒取得片庫與狀態；隱蔽另有同步。群組切換會關閉當前播放／Short、清除篩選與 Banner 歷史，再在所選群組建立片單。標籤由 groupCategories／groupTags 覆蓋成目前群組的值。
 
 HTTP 請求先經 Host／Origin／LAN admission，再依群組 session 判斷。`visible_payload` 過濾前端片單與群組資料；媒體、封面、prepare、recommend 與寫入操作另有存取檢查。
+
+## 開機啟動與自動復原（v2.10.0）
+
+程序結構：捷徑／開機啟動 → `LocalCinema.pyw`（或 EXE）→ supervisor（命名 mutex `<instance>-supervisor`，與主程式共用 `<instance>-show` 事件）→ 子程序 `--child`（環境變數 LOCALCINEMA_SUPERVISOR=1）。重複開啟時新的 supervisor 只送出 show 事件後結束。
+
+子程序結束代碼 0（使用者結束、或已有實例）與 3（元件缺失）不重啟；其他代碼或心跳逾時（DATA/supervisor/heartbeat.json，pump 每 5 秒寫一次，180 秒未更新且 state=running 才判定；電腦睡眠喚醒後重新計時；結束程式時寫 exiting）會重啟，間隔 2／5／10／30／60 秒，運行滿 120 秒重置，10 分鐘內 6 次改 300 秒冷卻。重啟以 `--recovered` 啟動，主程式讀 DATA/supervisor/session.json（service_running、window_visible）恢復服務與視窗；一般啟動會先重設 session。`--autostart` 直接啟動服務並縮至系統列。
+
+異常寫入 DATA/logs/crash.log（1 MB 輪替為 crash.1.log）；faulthandler 寫 DATA/logs/fault.log，子程序異常結束後由 supervisor 附加到 crash.log。Tk callback 與背景執行緒例外只記錄、不重啟。後台「服務與轉檔」顯示 supervisor 的 state.json 摘要。
 
 ## 作品群組（v2.0.0）
 

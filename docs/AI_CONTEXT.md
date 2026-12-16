@@ -1,6 +1,6 @@
 # LocalCinema AI 交接
 
-更新日期：2026-12-02。適用程式版本：v2.9.0（分支 refactor/architecture-v2）。先讀根目錄 AGENTS.md、本檔與 version.py，再按工作閱讀 README、ARCHITECTURE、DATA_MODEL、SECURITY、DEVELOPMENT。文件是導航，實際程式與重新執行的驗證優先。
+更新日期：2026-12-10。適用程式版本：v2.10.0（分支 feature/v2.10.0-autostart-supervisor，尚未合併 main）。先讀根目錄 AGENTS.md、本檔與 version.py，再按工作閱讀 README、ARCHITECTURE、DATA_MODEL、SECURITY、DEVELOPMENT。文件是導航，實際程式與重新執行的驗證優先。
 
 ## 目前狀態
 
@@ -26,6 +26,14 @@
 - 設定、SQLite、封面等 DATA 固定在 LocalAppData/LocalCinema；playback 可另選位置。新使用者預設程式同層/playback，舊 DATA/playback 存在時沿用，已自訂目錄優先。
 - 掃描一層邊界、平鋪子片源優先、群組獨立標籤、後端隱藏頻道授權與 media_replacements 識別別名不可破壞。
 - 來源影片只能經保存／驗證後回收，禁止永久刪除回退或覆蓋同名 MP4。程式快取的已驗證重複副本可依安全清理流程移除，不能據此放寬原始影片規則。
+
+## 開機啟動與自動復原（v2.10.0）
+
+- 使用者要求：後台可選「跟隨 Windows 啟動、自動載入服務」，以及主程式崩潰後自我重啟、不中斷。兩者共用同一監督入口（LocalCinema.pyw → supervisor.py → --child）。設計細節見 ARCHITECTURE「開機啟動與自動復原」，資料檔見 DATA_MODEL。
+- 開機啟動以 HKCU Run 的 LocalCinema 值為唯一狀態來源（不存 config）；指令為 pythonw＋pyw 或 EXE，加 --autostart。安裝檔 [Registry] uninsdeletevalue 於解除安裝時移除。
+- 新增結束路徑時注意：正常退出必須回傳 0，元件缺失回傳 3，否則會被 supervisor 重啟。主執行緒長時間阻塞超過 180 秒會被判定無回應而強制重啟，耗時工作務必放背景執行緒。
+- 驗證：tests/test_supervisor.py（15 項）；另以隔離 LOCALAPPDATA、獨佔連接埠的包裝入口實機啟動 --autostart，強制結束子程序後約 6 秒自動重啟並恢復服務，擁有者／訪客頁 200、訪客寫入 403，重複開啟不產生第二份。後台新區塊已截圖確認。真正登出／登入開機流程與 PyInstaller EXE 版未實測。
+- 既有行為：HTTPServer allow_reuse_address 在 Windows 允許兩個程序同時綁 8765（測試時發現，非本版引入）。
 
 ## 網站標題與商標（v2.8.0）
 

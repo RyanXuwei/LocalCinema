@@ -1,6 +1,10 @@
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+if not {'--self-test','--child','--no-supervisor'}.intersection(sys.argv[1:]):
+    # Default entry (shortcut, Windows startup): run the watchdog, which starts the real program as --child.
+    import supervisor
+    sys.exit(supervisor.main(sys.argv[1:],Path(__file__).resolve()))
 if '--self-test' in sys.argv:
     import os,tempfile,json,subprocess,traceback
     report=Path(sys.argv[sys.argv.index('--self-test')+1]).resolve()
@@ -22,7 +26,10 @@ if '--self-test' in sys.argv:
             run=subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(),'-version'],capture_output=True,creationflags=0x08000000)
             assert run.returncode==0
             assert qrcode.make('http://127.0.0.1:8765/?access=synthetic-test').size[0]>0
-            result={'ok':True,'frozen':bool(getattr(sys,'frozen',False)),'ffmpeg':run.stdout.decode().splitlines()[0],'assets':True,'isolated_database':True,'dependencies':True}
+            import supervisor,autostart
+            assert supervisor.restart_delay(1,[],0)==supervisor.BACKOFF[0]
+            assert '--autostart' in autostart.launch_command(Path(sys.argv[0]).resolve())
+            result={'ok':True,'frozen':bool(getattr(sys,'frozen',False)),'ffmpeg':run.stdout.decode().splitlines()[0],'assets':True,'isolated_database':True,'dependencies':True,'supervisor':True}
     except Exception:
         result={'ok':False,'error':traceback.format_exc()}
     report.write_text(json.dumps(result,ensure_ascii=False,indent=2),'utf-8')
@@ -47,5 +54,6 @@ try:
     from cinema import main
 except (ImportError,OSError,RuntimeError) as error:
     repair_guide(error)
-    sys.exit(1)
+    from supervisor import FATAL_EXIT_CODE
+    sys.exit(FATAL_EXIT_CODE)  # tells the watchdog not to restart a broken installation
 main()
