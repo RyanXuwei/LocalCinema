@@ -106,12 +106,14 @@ class ShareTests(unittest.TestCase):
         share=self.create()
         for name in ('X-Forwarded-For','X-ARR-LOG-ID','CF-Connecting-IP'):
             proxy={name:'203.0.113.9'}
-            for path in ('/','/api/library','/api/privacy','/media/alpha-e','/?access=wrong'):self.assertEqual(get(path,proxy)[0].status,403,path)
+            for path in ('/','/api/library','/api/privacy','/media/alpha-e','/?access=wrong','/'+'x'*32+'/'):self.assertEqual(get(path,proxy)[0].status,403,path)
             self.assertEqual(get('/api/favorite',proxy,{'id':'alpha','favorite':True})[0].status,403)
             self.assertEqual(get(share+'/',proxy)[0].status,200);self.assertEqual(get(share+'/media/alpha-e',proxy)[1],b'alpha')
         self.assertIn('需要存取連結',get('/',proxy)[1].decode())
         for key,guest in ((self.lib.access_key,False),(self.lib.guest_key,True)):
-            response,_=get('/?access='+key,proxy);self.assertEqual(response.status,303)
+            for link in ('/'+key,'/'+key+'/','/?access='+key):
+                response,_=get(link,proxy);self.assertEqual((response.status,response.getheader('Location')),(303,'/'),link)
+            self.assertEqual(get('/'+key+'/api/library',proxy)[0].status,403);self.assertEqual(get('/api/library?access='+key,proxy)[0].status,403)
             cookie=dict(proxy,Cookie=response.getheader('Set-Cookie').split(';')[0])
             page=get('/',cookie);self.assertEqual(page[0].status,200);self.assertEqual(b'guest-mode' in page[1].split(b'<head>')[0][:400],guest)
             self.assertEqual(get('/api/favorite',cookie,{'id':'alpha','favorite':True})[0].status,403 if guest else 200)

@@ -633,7 +633,11 @@ def make_handler(lib):
             parsed=urlparse(self.path)
             if parsed.path=='/share' or parsed.path.startswith('/share/'): return self.enter_share(parsed.path)
             access=parse_qs(parsed.query).get('access',[''])[0]
-            if self.command in ('GET','HEAD') and parsed.path=='/' and access:
+            # /<key>/ works like /?access=<key>; anything else keeps its normal route.
+            entry=parsed.path.strip('/')
+            if parsed.path!='/' and '/' not in entry and lib.access_role(entry): access=entry
+            elif parsed.path!='/': access=''
+            if self.command in ('GET','HEAD') and access:
                 role=lib.access_role(access)
                 if role:
                     # The entry link stores its key (owner or guest) in the cookie, switching roles explicitly.
