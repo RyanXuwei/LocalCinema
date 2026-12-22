@@ -14,7 +14,7 @@ v2.9.0 起另有訪客存取碼（app_settings.guest_access_key，與 lan_access
 
 /share/<144-bit 隨機代碼>/ 本身即授權，由路徑決定，不讀寫任何 cookie；Handler.share 存在時 role 固定為 guest，沿用 guest_post_policy，/api/shares 只有擁有者可用。locked 模式的清單、封面、媒體、相容檔、推薦與 POST 的 id／episode 都經 SharePages.may_read／items 過濾，且不回傳篩選條件、收藏與觀看資料。頁面與 JS／CSS 的根路徑於送出時改寫到 /share/<代碼>/ 之下，代理端可只開放此路徑。Host／Origin 檢查照舊。
 
-經反向代理的外部請求來源是 loopback，沒有 cookie 時仍視為擁有者；分享頁無法改變這點，須由代理端保護其他路徑。
+v2.12.1 起，loopback 請求若帶有 PROXY_HEADERS 任一標頭，視為經代理的外部請求，必須有有效存取碼 Cookie。代理若不送這些標頭，或自行注入 cinema_access，外部訪客仍會成為擁有者，部署時須以無 Cookie 的請求確認首頁回 403。
 
 ## 隱藏頻道
 

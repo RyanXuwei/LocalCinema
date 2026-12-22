@@ -64,6 +64,9 @@ def entry_url(port,access_key):
     addresses=lan_addresses()
     return f'http://{addresses[0] if addresses else "127.0.0.1"}:{port}/?access={access_key}'
 
+# A reverse proxy on this computer also connects from loopback; these headers show the visitor is not local.
+PROXY_HEADERS=('X-Forwarded-For','X-Forwarded-Host','X-Forwarded-Proto','X-ARR-LOG-ID','X-Original-URL','X-Real-IP','Forwarded','Via','CF-Connecting-IP')
+ACCESS_PAGE='<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>需要存取連結</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#171c18;color:#eeeadf;font-family:sans-serif;text-align:center"><div><h1 style="font-weight:400">需要存取連結</h1><p>請使用擁有者提供的完整連結開啟。</p></div></body></html>'.encode('utf-8')
 GUEST_DENIED='訪客模式僅供瀏覽，無法新增、修改或刪除資料。'
 # Guests may only call these POST routes; everything else that changes data is refused by the server.
 GUEST_ALLOWED_POSTS={'/api/groups/unlock','/api/groups/page','/api/groups/page-close','/api/groups/lock','/api/prepare','/api/recommend','/api/works/check'}
@@ -630,7 +633,11 @@ def make_handler(lib):
             parsed=urlparse(self.path)
             if parsed.path=='/share' or parsed.path.startswith('/share/'): return self.enter_share(parsed.path)
             access=parse_qs(parsed.query).get('access',[''])[0]
-            if self.command in ('GET','HEAD') and parsed.path=='/' and access:
+            # /<key>/ works like /?access=<key>; anything else keeps its normal route.
+            entry=parsed.path.strip('/')
+            if parsed.path!='/' and '/' not in entry and lib.access_role(entry): access=entry
+            elif parsed.path!='/': access=''
+            if self.command in ('GET','HEAD') and access:
                 role=lib.access_role(access)
                 if role:
                     # The entry link stores its key (owner or guest) in the cookie, switching roles explicitly.
@@ -646,7 +653,12 @@ def make_handler(lib):
             saved=cookie.get('cinema_access')
             role=lib.access_role(saved.value if saved else '')
             if role: self.role=role; return True
-            if self.client_address[0] in ('127.0.0.1','::1'): return True
+            proxied=any(self.headers.get(name) is not None for name in PROXY_HEADERS)
+            if self.client_address[0] in ('127.0.0.1','::1') and not proxied: return True
+            if self.command=='POST': self.close_connection=True
+            if parsed.path=='/' and self.command!='POST':
+                self.reply(403,ACCESS_PAGE,'text/html; charset=utf-8')
+                return False
             self.reply(403,{'error':'請使用後台顯示的完整區網存取連結。'})
             return False
         def enter_share(self,path):
