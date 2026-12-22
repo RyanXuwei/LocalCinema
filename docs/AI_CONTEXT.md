@@ -1,11 +1,11 @@
 # LocalCinema AI 交接
 
-更新日期：2026-12-10。適用程式版本：v2.10.0（分支 feature/v2.10.0-autostart-supervisor，尚未合併 main）。先讀根目錄 AGENTS.md、本檔與 version.py，再按工作閱讀 README、ARCHITECTURE、DATA_MODEL、SECURITY、DEVELOPMENT。文件是導航，實際程式與重新執行的驗證優先。
+更新日期：2026-12-22。適用程式版本：v2.12.0。先讀根目錄 AGENTS.md、本檔與 version.py，再按工作閱讀 README、ARCHITECTURE、DATA_MODEL、SECURITY、DEVELOPMENT。文件是導航，實際程式與重新執行的驗證優先。
 
 ## 目前狀態
 
 - 程式版本由 version.py 決定。v1.11.0 程式提交：676cbe8768f7c20374f12ea4569daf3d9b7d5af7，已同步 main，為 v1.11.1 修正前的程式基準；目前修正以現行 HEAD 為準。純文件提交不代表程式升版。
-- 根目錄為主要原始碼；outputs/LocalCinema 為使用副本，改版完成後同步所需程式、素材與文件，保留既有捷徑，不整個刪掉重建。outputs 不入 Git。
+- 2026-12-03 起實際執行的是 Ryan-House 的 E:\LocalCinema（git 工作副本，pull 即更新）；OneDrive 的 outputs/LocalCinema 使用副本已由使用者決定不保留、不再同步。
 - v2.0.0 作品群組在 refactor/architecture-v2 分支開發，尚未合併 main、尚未打包。v1.12.1 為 main 最新版並有 tag。
 - v1.12.1 尚未產生安裝檔。歷史曾封裝至 v1.6.0，但舊產物不保證仍存在；不可將舊 self-test 報告或 SHA256 當成最新版證據。發行前確認實際檔名、版本、雜湊及報告。
 - v1.11.1 修正：服務已停止時，保留背景預轉／自動保留勾選不再阻擋快取搬移與清理；實際忙碌仍拒絕並顯示具體原因。
@@ -16,7 +16,7 @@
 
 - 改版驗證後例行同步 RyanXuwei/LocalCinema；不必每次再問，但禁止 force push 或提交個人資料。
 - 只有使用者明確要求打包時才建立安裝檔。每次新版完成均提供可點擊的實際程式路徑，說明是否打包與是否同步。
-- 桌面與程式資料夾捷徑已補回，指向 outputs/LocalCinema/LocalCinema.pyw；不要覆蓋或提交本機捷徑。
+- 程式資料夾捷徑「映室 LocalCinema.lnk」曾誤指向 OneDrive outputs 副本，造成 pull 後仍執行舊版；請在 E:\LocalCinema 執行「建立啟動捷徑.pyw」重建。不要提交本機捷徑。
 - 不自行開啟正式後台做測試。任何 UI 測試必須使用隔離設定、SQLite、虛構片單／影片，完成後退出自建視窗及控制狀態。
 
 ## 隱私與不可破壞的不變量
@@ -26,6 +26,13 @@
 - 設定、SQLite、封面等 DATA 固定在 LocalAppData/LocalCinema；playback 可另選位置。新使用者預設程式同層/playback，舊 DATA/playback 存在時沿用，已自訂目錄優先。
 - 掃描一層邊界、平鋪子片源優先、群組獨立標籤、後端隱藏頻道授權與 media_replacements 識別別名不可破壞。
 - 來源影片只能經保存／驗證後回收，禁止永久刪除回退或覆蓋同名 MP4。程式快取的已驗證重複副本可依安全清理流程移除，不能據此放寬原始影片規則。
+
+## 分享頁（v2.12.0）
+
+- 使用者要求：可編輯版前端以按鈕把目前篩選製作成唯讀分享頁，可限制內容或只預設篩選；正式站在反向代理後，不便使用後台的訪客連結。
+- share_pages.py 管理資料與過濾，assets/share-pages.js 為製作視窗與訪客端套用。SharePages.items 必須與 playback-modes.js 的 filterPlaybackItems 一致，改篩選規則時兩邊同步。
+- 前端新增伺服器網址時維持以引號開頭的根路徑（'/api/…'），才會被 rewrite 改寫；新的媒體路由須走 Handler.may_read。
+- 測試：tests/test_share_pages.py；另以 Playwright 合成片庫驗證製作、兩種模式、播放、手機版面與撤銷，未在正式站的代理後實測。
 
 ## 開機啟動與自動復原（v2.10.0）
 
