@@ -98,6 +98,24 @@ class ShareTests(unittest.TestCase):
         both=self.create(includeTags=['show']);url=json.loads(self.request(both+'/api/prepare',{'episode':'beta-e'})[1])['url']
         self.assertEqual(self.request(url),(200,b'converted'));self.assertEqual(self.request('/compatible/'+key),(200,b'converted'))
         self.assertEqual(self.request(self.create(query='alpha')+'/compatible/'+key)[0],404)
+    def test_proxied_visitors_need_an_access_link(self):
+        def get(path,headers,data=None):
+            connection=http.client.HTTPConnection('127.0.0.1',self.server.server_port,timeout=5)
+            connection.request('GET' if data is None else 'POST',path,None if data is None else json.dumps(data),dict({'X-Cinema-Token':self.lib.token},**headers))
+            response=connection.getresponse();body=response.read();connection.close();return response,body
+        share=self.create()
+        for name in ('X-Forwarded-For','X-ARR-LOG-ID','CF-Connecting-IP'):
+            proxy={name:'203.0.113.9'}
+            for path in ('/','/api/library','/api/privacy','/media/alpha-e','/?access=wrong'):self.assertEqual(get(path,proxy)[0].status,403,path)
+            self.assertEqual(get('/api/favorite',proxy,{'id':'alpha','favorite':True})[0].status,403)
+            self.assertEqual(get(share+'/',proxy)[0].status,200);self.assertEqual(get(share+'/media/alpha-e',proxy)[1],b'alpha')
+        self.assertIn('需要存取連結',get('/',proxy)[1].decode())
+        for key,guest in ((self.lib.access_key,False),(self.lib.guest_key,True)):
+            response,_=get('/?access='+key,proxy);self.assertEqual(response.status,303)
+            cookie=dict(proxy,Cookie=response.getheader('Set-Cookie').split(';')[0])
+            page=get('/',cookie);self.assertEqual(page[0].status,200);self.assertEqual(b'guest-mode' in page[1].split(b'<head>')[0][:400],guest)
+            self.assertEqual(get('/api/favorite',cookie,{'id':'alpha','favorite':True})[0].status,403 if guest else 200)
+        self.assertEqual(get('/',{})[0].status,200)
     def test_restore_of_an_older_backup(self):
         with self.lib.db() as db:db.execute('DROP TABLE share_pages')
         self.lib.rescan=lambda:None;self.lib.after_restore();self.assertEqual(self.lib.shares.listing({'default'})['shares'],[])
