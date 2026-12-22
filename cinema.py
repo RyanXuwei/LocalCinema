@@ -64,6 +64,21 @@ def entry_url(port,access_key):
     addresses=lan_addresses()
     return f'http://{addresses[0] if addresses else "127.0.0.1"}:{port}/?access={access_key}'
 
+def clean_public_url(text):
+    """Normalize the public site address to scheme://host[:port]; an empty value clears it."""
+    text=str(text or '').strip()
+    if not text: return ''
+    if '://' not in text: text='https://'+text
+    try:
+        parts=urlparse(text); valid=parts.scheme in ('http','https') and parts.hostname and '@' not in parts.netloc and not any(ch.isspace() for ch in parts.netloc); parts.port
+    except ValueError: valid=False
+    if not valid: raise ValueError('請輸入有效的對外網址，例如 https://cinema.example.com')
+    if parts.path.strip('/') or parts.query or parts.fragment: raise ValueError('對外網址只需填到網域，不要包含後面的路徑或存取碼。')
+    return f'{parts.scheme}://{parts.netloc}'
+
+def public_link(public_url,access_key):
+    return f'{public_url}/{access_key}/'
+
 # A reverse proxy on this computer also connects from loopback; these headers show the visitor is not local.
 PROXY_HEADERS=('X-Forwarded-For','X-Forwarded-Host','X-Forwarded-Proto','X-ARR-LOG-ID','X-Original-URL','X-Real-IP','Forwarded','Via','CF-Connecting-IP')
 ACCESS_PAGE='<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>需要存取連結</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#171c18;color:#eeeadf;font-family:sans-serif;text-align:center"><div><h1 style="font-weight:400">需要存取連結</h1><p>請使用擁有者提供的完整連結開啟。</p></div></body></html>'.encode('utf-8')
@@ -1517,6 +1532,7 @@ def _run(instance,runtime=None):
         for widget in lan_frame.winfo_children(): widget.destroy()
         if server is None:
             root.after_idle(fit_content); return
+        show_public()
         addresses=lan_addresses()
         if not addresses:
             ttk.Label(lan_frame,text='尚未取得區網 IPv4；請確認已連接 Wi-Fi 或網路線。',style='Sub.TLabel').pack(anchor='w')
@@ -1539,6 +1555,32 @@ def _run(instance,runtime=None):
             label.bind('<Return>',lambda event,url=url:webbrowser.open(url))
         show_guest()
         root.after_idle(fit_content)
+    def show_public():
+        public_url=str(lib.config.get('public_url','') or '')
+        row=ttk.LabelFrame(lan_frame,text='對外網址連線',padding=12); row.pack(fill='x',pady=(8,4))
+        setting=ttk.Frame(row);setting.pack(fill='x')
+        ttk.Label(setting,text='對外網址：').pack(side='left')
+        address=tk.StringVar(value=public_url)
+        entry=ttk.Entry(setting,textvariable=address,width=44);entry.pack(side='left')
+        def save_public(event=None):
+            try: lib.config['public_url']=clean_public_url(address.get())
+            except ValueError as error: messagebox.showerror('無法儲存對外網址',str(error),parent=root); return
+            save_config(lib.config);events.put('已儲存對外網址。' if lib.config['public_url'] else '已清除對外網址。');show_lan()
+        entry.bind('<Return>',save_public)
+        ttk.Button(setting,text='儲存網址',command=save_public).pack(side='left',padx=6)
+        if not public_url:
+            ttk.Label(row,text='填入網域（例如 https://cinema.example.com）後，這裡會產生可直接複製的入口連結。',style='Sub.TLabel',wraplength=760,justify='left').pack(anchor='w',pady=(8,0)); return
+        for name,key in (('擁有者（可編輯）',lib.access_key),('訪客（唯讀）',lib.guest_key)):
+            url=public_link(public_url,key)
+            line=ttk.Frame(row);line.pack(fill='x',pady=(8,0))
+            def copy(url=url,name=name):
+                root.clipboard_clear();root.clipboard_append(url);events.put(f'已複製對外{name}連結。')
+            ttk.Button(line,text='複製連結',command=copy).pack(side='left',padx=(0,8))
+            link=ttk.Label(line,text=f'{name}：{url}',cursor='hand2',foreground='#c7c9a6',font=('Segoe UI',10,'underline'),takefocus=True,wraplength=660)
+            link.pack(side='left')
+            link.bind('<Button-1>',lambda event,url=url:webbrowser.open(url))
+            link.bind('<Return>',lambda event,url=url:webbrowser.open(url))
+        ttk.Label(row,text='擁有者連結可以編輯整個片庫，請勿公開分享。',style='Sub.TLabel').pack(anchor='w',pady=(8,0))
     def show_guest():
         guest_url=entry_url(server.server_port,lib.guest_key)
         row=ttk.LabelFrame(lan_frame,text='訪客入口（唯讀）',padding=12); row.pack(fill='x',pady=(8,4))

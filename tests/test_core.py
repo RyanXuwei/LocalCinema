@@ -17,6 +17,13 @@ class CoreTests(unittest.TestCase):
     def groups(self):
         config={'groups':[{'id':'default','name':'Public'},{'id':'hidden','name':'Private'}],'roots':[],'tags':{},'categories':[]}
         return SourceGroups(config,self.root,Path(__file__).resolve().parents[1]/'assets/group-icons',lambda config:None)
+    def test_public_link(self):
+        from cinema import clean_public_url,public_link
+        for text in ('https://cinema.example.com/',' cinema.example.com '):self.assertEqual(clean_public_url(text),'https://cinema.example.com')
+        self.assertEqual(clean_public_url('http://cinema.example.com:8080'),'http://cinema.example.com:8080');self.assertEqual(clean_public_url(' '),'')
+        for text in ('ftp://cinema.example.com','https://','https://a@b.example','https://cinema.example.com/key/','https://cinema.example.com/?access=x','https://a.example:bad','a b.example'):
+            with self.assertRaises(ValueError,msg=text):clean_public_url(text)
+        self.assertEqual(public_link('https://cinema.example.com','synthetic-key'),'https://cinema.example.com/synthetic-key/')
     def test_entry_url_prefers_lan_and_falls_back(self):
         from unittest.mock import patch,MagicMock
         from cinema import entry_url,lan_addresses
