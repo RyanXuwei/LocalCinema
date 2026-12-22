@@ -59,10 +59,10 @@ def lan_addresses():
     except OSError: pass
     return sorted(addresses,key=lambda address:(address!=preferred,address))
 
-def entry_url(port,access_key):
+def entry_url(port,access_key,address=None):
     # The key is always included so the link also switches a browser between owner and guest roles.
-    addresses=lan_addresses()
-    return f'http://{addresses[0] if addresses else "127.0.0.1"}:{port}/?access={access_key}'
+    address=address or (lan_addresses() or ['127.0.0.1'])[0]
+    return f'http://{address}:{port}/{access_key}/'
 
 # A reverse proxy on this computer also connects from loopback; these headers show the visitor is not local.
 PROXY_HEADERS=('X-Forwarded-For','X-Forwarded-Host','X-Forwarded-Proto','X-ARR-LOG-ID','X-Original-URL','X-Real-IP','Forwarded','Via','CF-Connecting-IP')
@@ -1521,7 +1521,7 @@ def _run(instance,runtime=None):
         if not addresses:
             ttk.Label(lan_frame,text='尚未取得區網 IPv4；請確認已連接 Wi-Fi 或網路線。',style='Sub.TLabel').pack(anchor='w')
         for address in addresses:
-            url=f'http://{address}:{server.server_port}/?access={lib.access_key}'
+            url=entry_url(server.server_port,lib.access_key,address)
             lan_links.append(url)
             row=ttk.LabelFrame(lan_frame,text='手機掃描連線',padding=12); row.pack(fill='x',pady=(8,4))
             import qrcode
@@ -1537,6 +1537,9 @@ def _run(instance,runtime=None):
             ttk.Label(details,text='手機與電腦請連接相同網路。\n此 QR Code 含入口存取碼，請勿公開分享。',style='Sub.TLabel',wraplength=480).pack(anchor='w',pady=(10,2))
             label.bind('<Button-1>',lambda event,url=url:webbrowser.open(url))
             label.bind('<Return>',lambda event,url=url:webbrowser.open(url))
+            def copy_entry(url=url):
+                root.clipboard_clear();root.clipboard_append(url);events.put('已複製入口連結（可編輯，請勿公開分享）。')
+            ttk.Button(details,text='複製連結',command=copy_entry).pack(anchor='w',pady=(8,0))
         show_guest()
         root.after_idle(fit_content)
     def show_guest():

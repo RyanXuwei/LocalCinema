@@ -21,9 +21,10 @@ class CoreTests(unittest.TestCase):
         from unittest.mock import patch,MagicMock
         from cinema import entry_url,lan_addresses
         with patch('cinema.lan_addresses',return_value=['192.0.2.20','198.51.100.10']):
-            self.assertEqual(entry_url(9123,'synthetic-key'),'http://192.0.2.20:9123/?access=synthetic-key')
+            self.assertEqual(entry_url(9123,'synthetic-key'),'http://192.0.2.20:9123/synthetic-key/')
+            self.assertEqual(entry_url(9123,'synthetic-key','198.51.100.10'),'http://198.51.100.10:9123/synthetic-key/')
         with patch('cinema.lan_addresses',return_value=[]):
-            self.assertEqual(entry_url(9123,'synthetic-key'),'http://127.0.0.1:9123/?access=synthetic-key')
+            self.assertEqual(entry_url(9123,'synthetic-key'),'http://127.0.0.1:9123/synthetic-key/')
         answers=[(2,1,6,'',(address,0)) for address in ['198.51.100.10','192.0.2.20','127.0.0.1','169.254.1.2']]
         route=MagicMock();route.__enter__.return_value.getsockname.return_value=('192.0.2.20',12345)
         with patch('cinema.socket.getaddrinfo',return_value=answers),patch('cinema.socket.socket',return_value=route):
