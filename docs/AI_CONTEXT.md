@@ -1,6 +1,6 @@
 # LocalCinema AI 交接
 
-更新日期：2026-12-10。適用程式版本：v2.10.0（分支 feature/v2.10.0-autostart-supervisor，尚未合併 main）。先讀根目錄 AGENTS.md、本檔與 version.py，再按工作閱讀 README、ARCHITECTURE、DATA_MODEL、SECURITY、DEVELOPMENT。文件是導航，實際程式與重新執行的驗證優先。
+更新日期：2026-12-22。適用程式版本：v2.12.0。先讀根目錄 AGENTS.md、本檔與 version.py，再按工作閱讀 README、ARCHITECTURE、DATA_MODEL、SECURITY、DEVELOPMENT。文件是導航，實際程式與重新執行的驗證優先。
 
 ## 目前狀態
 
@@ -26,6 +26,13 @@
 - 設定、SQLite、封面等 DATA 固定在 LocalAppData/LocalCinema；playback 可另選位置。新使用者預設程式同層/playback，舊 DATA/playback 存在時沿用，已自訂目錄優先。
 - 掃描一層邊界、平鋪子片源優先、群組獨立標籤、後端隱藏頻道授權與 media_replacements 識別別名不可破壞。
 - 來源影片只能經保存／驗證後回收，禁止永久刪除回退或覆蓋同名 MP4。程式快取的已驗證重複副本可依安全清理流程移除，不能據此放寬原始影片規則。
+
+## 分享頁（v2.12.0）
+
+- 使用者要求：可編輯版前端以按鈕把目前篩選製作成唯讀分享頁，可限制內容或只預設篩選；正式站在反向代理後，不便使用後台的訪客連結。
+- share_pages.py 管理資料與過濾，assets/share-pages.js 為製作視窗與訪客端套用。SharePages.items 必須與 playback-modes.js 的 filterPlaybackItems 一致，改篩選規則時兩邊同步。
+- 前端新增伺服器網址時維持以引號開頭的根路徑（'/api/…'），才會被 rewrite 改寫；新的媒體路由須走 Handler.may_read。
+- 測試：tests/test_share_pages.py；另以 Playwright 合成片庫驗證製作、兩種模式、播放、手機版面與撤銷，未在正式站的代理後實測。
 
 ## 開機啟動與自動復原（v2.10.0）
 

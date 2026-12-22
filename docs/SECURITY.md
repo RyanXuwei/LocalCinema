@@ -10,6 +10,12 @@ v2.9.0 起另有訪客存取碼（app_settings.guest_access_key，與 lan_access
 
 不要把入口連結、cookie、設定或資料庫提交 Git／貼到公開問題；也不要自行開放路由器連接埠。HTTP 不加密傳輸，請用可信任網路；密碼 hash 不會令 HTTP 密碼傳輸變成加密。
 
+## 分享頁（v2.12.0）
+
+/share/<144-bit 隨機代碼>/ 本身即授權，由路徑決定，不讀寫任何 cookie；Handler.share 存在時 role 固定為 guest，沿用 guest_post_policy，/api/shares 只有擁有者可用。locked 模式的清單、封面、媒體、相容檔、推薦與 POST 的 id／episode 都經 SharePages.may_read／items 過濾，且不回傳篩選條件、收藏與觀看資料。頁面與 JS／CSS 的根路徑於送出時改寫到 /share/<代碼>/ 之下，代理端可只開放此路徑。Host／Origin 檢查照舊。
+
+經反向代理的外部請求來源是 loopback，沒有 cookie 時仍視為擁有者；分享頁無法改變這點，須由代理端保護其他路徑。
+
 ## 隱藏頻道
 
 PBKDF2-HMAC-SHA256（每密碼隨機 salt、200000 iterations）保存驗證值，設定可改密碼但不可回讀。正確密碼解鎖相符頻道，伺服器以不透明 cookie token 保存 session，授權含 group revision，最多 8 小時。每來源位址一分鐘最多 5 次失敗。
