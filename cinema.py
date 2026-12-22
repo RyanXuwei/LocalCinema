@@ -10,6 +10,7 @@ from source_groups import SourceGroups,open_group_manager,DEFAULT_GROUP
 from source_help import open_source_help
 from version import APP_VERSION
 from group_access import GroupAccess,visible_payload,may_read
+from share_pages import SharePages,SHARE_PATH,MISSING_PAGE
 from web_works import WebWorks,WEB_KIND,group_kind
 from db_backup import DatabaseBackups,INTERVALS as BACKUP_INTERVALS
 from site_branding import SiteBranding,build_branding_page
@@ -221,6 +222,7 @@ class Library:
         self.conversion_store=ConversionStore(self.db_path)
         self.web_works=WebWorks(self.db,DATA,self.source_groups,on_change=self.refresh_web,log=log)
         self.refresh_web()
+        self.shares=SharePages(self)
         self.backups=DatabaseBackups(self.db_path,Path(self.db_path).parent/'backups',self.config,save_config,log,self.after_restore)
         try:
             import imageio_ffmpeg
@@ -228,7 +230,7 @@ class Library:
         except ImportError: self.ffmpeg=shutil.which('ffmpeg')
         self.playback_dir=Path(playback_dir) if playback_dir else playback_directory(self.db_path,default_playback_directory(APP_DIR,DATA))
         self.cache_migrating=False
-        self.compat_media={}; self.conversions={}; self.convert_queue=queue.Queue()
+        self.compat_media={}; self.compat_episodes={}; self.conversions={}; self.convert_queue=queue.Queue()
         self.convert_worker=None; self.convert_process=None; self.closing=False
         self.processing_generation=0;self.processing_paused=False;self.processing_stop=threading.Event();self.conversion_idle=threading.Event();self.conversion_idle.set()
         self.background_enabled=bool(self.config.get('background_convert',False))
@@ -270,6 +272,7 @@ class Library:
             if not self.ffmpeg: return {'state':'error','message':'尚未安裝FFmpeg，請先執行安裝套件.cmd。'}
             stamp=source.stat()
             key=hashlib.sha256(f'compatible-v1|{source.resolve()}|{stamp.st_size}|{stamp.st_mtime_ns}'.encode()).hexdigest()
+            self.compat_episodes.setdefault(key,set()).add(episode)
             target=self.playback_dir/(key+'.mp4')
             if target.is_file() and target.stat().st_size:
                 self.compat_media[key]=target
@@ -384,13 +387,14 @@ class Library:
             self.config['privacy_revision']=int(self.config.get('privacy_revision',0))+1
             save_config(self.config)
         self.log('隱蔽已開啟：網頁影片與預覽套用毛玻璃。' if enabled else '隱蔽已關閉。')
-    def page_html(self,page_id=None,role='owner'):
+    def page_html(self,page_id=None,role='owner',share=None):
         html=(BASE/'index.html').read_text('utf-8')
         state=self.privacy_state()
         if page_id:html=html.replace('<meta charset=', '<meta name="localcinema-page" content="'+page_id+'"><meta charset=',1)
         with self.lock: html=self.branding.apply(html,state['hideBranding'])
-        classes=' '.join(name for name,on in (('privacy-blur',state['enabled']),('hide-branding',state['hideBranding']),('guest-mode',role=='guest')) if on)
-        return html.replace('<html lang="zh-Hant">','<html lang="zh-Hant" class="'+classes+'" data-privacy-revision="'+str(state['revision'])+'">',1).encode('utf-8')
+        classes=' '.join(name for name,on in (('privacy-blur',state['enabled']),('hide-branding',state['hideBranding']),('guest-mode',role=='guest'),('share-mode',share),('share-locked',share and share['mode']=='locked')) if on)
+        page=html.replace('<html lang="zh-Hant">','<html lang="zh-Hant" class="'+classes+'" data-privacy-revision="'+str(state['revision'])+'">',1).encode('utf-8')
+        return self.shares.page(share,page) if share else page
     def set_background(self,enabled):
         with self.lock:
             self.background_enabled=bool(enabled)
@@ -527,11 +531,12 @@ class Library:
             for item,ep,pos,duration,updated in db.execute('SELECT item_id,episode_id,position,duration,updated FROM watches ORDER BY updated'):
                 progress[item]={'episode':ep,'position':pos,'duration':duration,'updated':updated}
         return favorites,watches,exposure,progress
-    def recommend(self, previous=None, group=None, allowed=None):
+    def recommend(self, previous=None, group=None, allowed=None, items=None, record=True):
         with self.lock:
-            if not self.items: return None
+            items=self.items if items is None else items
+            if not items: return None
             _,watches,exposures,_=self.state()
-            candidates=[item for item in self.items if (group is None or group in item.get('groups',[DEFAULT_GROUP])) and (allowed is None or allowed.intersection(item.get('groups',[DEFAULT_GROUP])))]
+            candidates=[item for item in items if (group is None or group in item.get('groups',[DEFAULT_GROUP])) and (allowed is None or allowed.intersection(item.get('groups',[DEFAULT_GROUP])))]
             if not candidates: return None
             # Each recommendation and actual viewing contributes one turn.
             # Uniform random ties avoid deterministic bias; persisted counts survive restarts.
@@ -539,8 +544,9 @@ class Library:
             minimum=min(scores.values())
             least=[i for i in candidates if scores[i['id']]==minimum]
             choice=random.choice([i for i in least if i['id']!=previous] or least)
-            with self.db() as db:
-                db.execute('INSERT INTO exposure(item_id,count) VALUES (?,1) ON CONFLICT(item_id) DO UPDATE SET count=count+1',(choice['id'],))
+            if record:
+                with self.db() as db:
+                    db.execute('INSERT INTO exposure(item_id,count) VALUES (?,1) ON CONFLICT(item_id) DO UPDATE SET count=count+1',(choice['id'],))
             return choice['id']
     def rescan(self):
         with self.lock:
@@ -575,6 +581,7 @@ class Library:
         finally: self.scanning=False
     def after_restore(self):
         with self.group_access.lock:self.group_access.sessions.clear()
+        self.shares.ensure_table()
         self.refresh_web()
         threading.Thread(target=self.rescan,daemon=True).start()
     def refresh_web(self):
@@ -616,11 +623,12 @@ def make_handler(lib):
                 return True
             except (ValueError,OSError): return False
         def authorized(self):
-            self.page_browser_cookie=None;self.role='owner'
+            self.page_browser_cookie=None;self.role='owner';self.share=None
             if not self.trusted_request():
                 self.reply(403,{'error':'不允許此網站來源或主機名稱。'})
                 return False
             parsed=urlparse(self.path)
+            if parsed.path=='/share' or parsed.path.startswith('/share/'): return self.enter_share(parsed.path)
             access=parse_qs(parsed.query).get('access',[''])[0]
             if self.command in ('GET','HEAD') and parsed.path=='/' and access:
                 role=lib.access_role(access)
@@ -641,11 +649,32 @@ def make_handler(lib):
             if self.client_address[0] in ('127.0.0.1','::1'): return True
             self.reply(403,{'error':'請使用後台顯示的完整區網存取連結。'})
             return False
+        def enter_share(self,path):
+            """A share link is its own credential: always read-only, whatever cookies or address the browser has."""
+            self.role='guest'
+            match=SHARE_PATH.fullmatch(path);self.share=lib.shares.find(match[1]) if match else None
+            if self.share is None:
+                if self.command=='POST': self.close_connection=True
+                if match and match[2] not in (None,'/'): self.reply(404,{'error':'分享頁已失效'})
+                else: self.reply(404,MISSING_PAGE,'text/html; charset=utf-8')
+                return False
+            if match[2] is None:
+                if self.command=='POST': self.close_connection=True
+                self.send_response(303); self.send_header('Location',lib.shares.base(self.share)+'/')
+                self.send_header('Cache-Control','no-store'); self.send_header('Content-Length','0'); self.end_headers()
+                return False
+            self.path=match[2]
+            return True
         def reply(self,status,data,kind='application/json; charset=utf-8'):
             if not isinstance(data,bytes): data=json.dumps(data,ensure_ascii=False).encode()
             self.send_response(status); self.send_header('Content-Type',kind); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers()
             if self.command!='HEAD': self.wfile.write(data)
-        def allowed_groups(self):return lib.group_access.visible(self.headers.get('Cookie',''))
+        def may_read(self,key,episode=False):
+            if self.share: return lib.shares.may_read(self.share,key,episode)
+            return may_read(lib,self.allowed_groups(),key,episode)
+        def allowed_groups(self):
+            if self.share: return lib.shares.allowed_groups(self.share)
+            return lib.group_access.visible(self.headers.get('Cookie',''))
         def work_route(self,action,data,allowed):
             try:
                 if action=='add':
@@ -681,18 +710,38 @@ def make_handler(lib):
                 else:return self.reply(404,{'error':'不存在'})
                 lib.refresh_web();return self.reply(200,{'ok':True})
             except ValueError as error:return self.reply(400,{'error':str(error)})
+        def share_route(self,data,allowed):
+            """Owner only; guests and share visitors are refused by guest_post_policy."""
+            action=data.get('action','list')
+            try:
+                with lib.lock:
+                    if action=='create':
+                        group=str(data.get('group',''))
+                        if group not in allowed: return self.reply(404,{'error':'不存在'})
+                        share=lib.shares.create(data.get('name'),data.get('mode'),group,data.get('filters'),data.get('notes',False))
+                        return self.reply(200,{'id':share})
+                    if action=='delete':
+                        share=str(data.get('share',''))
+                        if not any(entry['id']==share for entry in lib.shares.manageable(allowed)): return self.reply(404,{'error':'分享頁不存在'})
+                        lib.shares.delete(share)
+                    elif action!='list': return self.reply(400,{'error':'不支援的操作'})
+                    return self.reply(200,lib.shares.listing(allowed))
+            except ValueError as error: return self.reply(400,{'error':str(error)})
         def do_HEAD(self): self.do_GET()
         def do_GET(self):
             if not self.authorized(): return
             route=urlparse(self.path).path
             try:
+                if route=='/' and self.share: return self.reply(200,lib.page_html(None,self.role,self.share),'text/html; charset=utf-8')
                 if route=='/':
                     page=secrets.token_urlsafe(18);cookie=self.headers.get('Cookie','');browser=lib.group_access.browser_token(cookie)
                     if not lib.group_access.valid_page(browser):
                         browser=secrets.token_urlsafe(24);self.page_browser_cookie=browser;cookie+='; cinema_pages='+browser
                     lib.group_access.touch_page(cookie,page)
                     return self.reply(200,lib.page_html(page,self.role),'text/html; charset=utf-8')
-                if route=='/api/privacy': return self.reply(200,dict(lib.privacy_state(),role=self.role))
+                if route=='/api/privacy':
+                    state=lib.privacy_state()
+                    return self.reply(200,dict(lib.shares.privacy(self.share,state) if self.share else state,role=self.role))
                 if route.startswith('/site-logo/'):
                     with lib.lock: file=lib.branding.logo_file(route.rsplit('/',1)[1])
                     if not file: return self.reply(404,{'error':'不存在'})
@@ -704,12 +753,20 @@ def make_handler(lib):
                     return self.reply(200,file.read_bytes(),mimetypes.guess_type(str(file))[0] or 'image/webp')
                 if route.startswith('/assets/'):
                     name=route.removeprefix('/assets/')
-                    if name not in ('sumi-background.png','camellia-emblem.png','ui-icons.svg','catalog-pagination.js','localcinema.ico','localcinema-icon.png','playback-modes.js','short-queue.js','interaction-controls.js','bitingbox-studio.png','bitingbox-studio-plaque.svg','studio-layout.css','studio-navigation.js','web-works.js','web-works.css'): return self.reply(404,{'error':'不存在'})
-                    return self.reply(200,(BASE/'assets'/name).read_bytes(),mimetypes.guess_type(name)[0] or 'application/octet-stream')
+                    if name not in ('sumi-background.png','camellia-emblem.png','ui-icons.svg','catalog-pagination.js','localcinema.ico','localcinema-icon.png','playback-modes.js','short-queue.js','interaction-controls.js','bitingbox-studio.png','bitingbox-studio-plaque.svg','studio-layout.css','studio-navigation.js','web-works.js','web-works.css','share-pages.js','share-pages.css'): return self.reply(404,{'error':'不存在'})
+                    content=(BASE/'assets'/name).read_bytes()
+                    if self.share and name.endswith(('.js','.css')): content=lib.shares.rewrite(self.share,content)
+                    return self.reply(200,content,mimetypes.guess_type(name)[0] or 'application/octet-stream')
+                if route=='/api/library' and self.share: return self.reply(200,lib.shares.payload(self.share))
                 if route=='/api/library': return self.reply(200,visible_payload(lib,self.allowed_groups()))
                 if route.startswith('/media/') or route.startswith('/poster/') or route.startswith('/compatible/'):
                     key=route.rsplit('/',1)[1]
-                    if not may_read(lib,self.allowed_groups(),key,episode=not route.startswith('/poster/')):return self.reply(404,{'error':'不存在'})
+                    if route.startswith('/compatible/'):
+                        # Converted copies are named by source hash, so check the episodes they were made for.
+                        with lib.lock: episodes=list(lib.compat_episodes.get(key,()))
+                        readable=any(self.may_read(episode,episode=True) for episode in episodes)
+                    else: readable=self.may_read(key,episode=route.startswith('/media/'))
+                    if not readable:return self.reply(404,{'error':'不存在'})
                     with lib.lock: file=(lib.media if route.startswith('/media/') else lib.compat_media if route.startswith('/compatible/') else lib.pictures).get(key)
                     if not file or not file.is_file(): return self.reply(404,{'error':'找不到檔案'})
                     size=file.stat().st_size; start=0; end=size-1; partial=False
@@ -753,6 +810,9 @@ def make_handler(lib):
                     policy=guest_post_policy(route,data)
                     if policy=='deny':return self.reply(403,{'error':GUEST_DENIED})
                     if policy=='ignore':return self.reply(200,{'ok':True})
+                if self.share and route.startswith('/api/groups/'):
+                    # Share pages never touch the browser's channel unlocks or page registry.
+                    return self.reply(403,{'error':GUEST_DENIED}) if route=='/api/groups/unlock' else self.reply(200,{'ok':True})
                 if route=='/api/groups/unlock':
                     with lib.lock:session=lib.group_access.unlock(data.get('password'),self.headers.get('Cookie',''),self.client_address[0],data.get('page'))
                     self.send_response(200);self.send_header('Set-Cookie',f'cinema_groups={session}; HttpOnly; SameSite=Strict; Path=/');self.send_header('Cache-Control','no-store');self.send_header('Content-Length','2');self.end_headers();self.wfile.write(b'{}');return
@@ -765,10 +825,15 @@ def make_handler(lib):
                 allowed=self.allowed_groups()
                 if route in ('/api/category','/api/tags') and data.get('group',DEFAULT_GROUP) not in allowed:return self.reply(404,{'error':'不存在'})
                 if data.get('group') and data['group'] not in allowed:return self.reply(404,{'error':'不存在'})
-                if data.get('id') and not may_read(lib,allowed,data['id']):return self.reply(404,{'error':'不存在'})
-                if data.get('episode') and not may_read(lib,allowed,data['episode'],episode=True):return self.reply(404,{'error':'不存在'})
+                if data.get('id') and not self.may_read(data['id']):return self.reply(404,{'error':'不存在'})
+                if data.get('episode') and not self.may_read(data['episode'],episode=True):return self.reply(404,{'error':'不存在'})
                 if route.startswith('/api/works/'):return self.work_route(route.removeprefix('/api/works/'),data,allowed)
-                if route=='/api/prepare': return self.reply(200,lib.prepare(str(data['episode']),bool(data.get('force',False))))
+                if route=='/api/shares': return self.share_route(data,allowed)
+                if route=='/api/prepare':
+                    result=lib.prepare(str(data['episode']),bool(data.get('force',False)))
+                    if self.share and result.get('url'): result=dict(result,url=lib.shares.base(self.share)+result['url'])
+                    return self.reply(200,result)
+                if route=='/api/recommend' and self.share: return self.reply(200,{'id':lib.recommend(data.get('previous'),data.get('group'),allowed,lib.shares.items(self.share),record=False)})
                 if route=='/api/recommend': return self.reply(200,{'id':lib.recommend(data.get('previous'),data.get('group'),allowed)})
                 if route=='/api/exposure':
                     with lib.lock:

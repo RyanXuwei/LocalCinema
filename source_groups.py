@@ -127,7 +127,7 @@ class SourceGroups:
         self.config['groups']=[by_id[group_id] for group_id in group_ids]
         self.save(self.config)
     def public(self,items):
-        return [{'id':group['id'],'name':group['name'],'kind':kind_of(group),
+        return [{'id':group['id'],'name':group['name'],'kind':kind_of(group),'hidden':bool(group.get('hidden')),
                  'image':'/group-image/'+group['id']+'?v='+str(group.get('updated',0)),
                  'count':sum(group['id'] in item.get('groups',[DEFAULT_GROUP]) for item in items)}
                 for group in self.config['groups']]

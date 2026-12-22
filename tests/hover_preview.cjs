@@ -13,7 +13,7 @@ class Node {
 const item={id:'one',groups:['default'],episodes:[{id:'episode'}],title:'Synthetic'};
 const grid={children:[{}]},scan={};
 let payload={items:[item],groups:[],revision:2,scanning:false};
-const ctx={console,document:{hidden:false,createElement:tag=>new Node(tag)},previews:new Set(),modal:{open:false},bossActive:false,
+const ctx={console,sharePage:null,document:{hidden:false,createElement:tag=>new Node(tag)},previews:new Set(),modal:{open:false},bossActive:false,
  setTimeout(fn,ms){const id=next++;timers.set(id,{fn,at:now+ms});return id},clearTimeout(id){timers.delete(id)},queueMicrotask:fn=>micro.push(fn),
  awaitPlayable:async()=>'/synthetic.mp4',openPlayer(){ctx.opened=true},renders:0,
  busy:false,wasScanning:false,coverRevision:1,library:[item],channelsUnlocked:false,shorts:{active:false},current:null,hero:item,pager:{sync(){}},
